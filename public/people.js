@@ -8,22 +8,24 @@ export const COLORS = ['#d9574a', '#e0a458', '#5f9e6e', '#4b83b8', '#8b6bb5', '#
 // Порядок вариантов менять нельзя: по сети ходят их номера.
 export const OPTIONS = {
   hair: ['Без волос', 'Короткая', 'Чубчик', 'Кудри', 'Каре', 'Длинные', 'Пучок', 'Ирокез'],
-  hat: ['Нет', 'Кепка', 'Шапка', 'Наушники', 'Корона', 'Ушки', 'Новогодний колпак'],
-  glasses: ['Нет', 'Круглые', 'Квадратные', '3D-очки'],
+  hat: ['Нет', 'Кепка', 'Шапка', 'Наушники', 'Корона', 'Ушки', 'Новогодний колпак', 'Шляпа волшебника', 'Цилиндр', 'Ковбойская шляпа', 'Пиратская шляпа'],
+  glasses: ['Нет', 'Круглые', 'Квадратные', '3D-очки', 'Тёмные', 'Маска героя'],
   beard: ['Нет', 'Усы', 'Борода'],
-  top: ['Футболка', 'Худи', 'Свитер'],
+  top: ['Футболка', 'Худи', 'Свитер', 'Костюм', 'Мантия'],
   held: ['Попкорн', 'Газировка', 'Ничего'],
+  stickers: ['Обычные', 'Котики', 'Собачки', 'Обезьянки'],
 };
 const HAIR = [null, 'hair_short', 'hair_quiff', 'hair_curly', 'hair_bob', 'hair_long', 'hair_bun', 'hair_mohawk'];
-const HAT = [[], ['hat_cap'], ['hat_beanie', 'hat_beanie_pom'], ['hat_phones'], ['hat_crown'], ['hat_ears'], ['hat_santa', 'hat_santa_fur']];
-const HAT_COVERS = [0, 1, 1, 0, 0, 0, 1]; // под этими уборами верх причёски убираем
-const GLASSES = [[], ['glasses_round'], ['glasses_square'], ['glasses_3d', 'glasses_3d_lens']];
+const HAT = [[], ['hat_cap'], ['hat_beanie', 'hat_beanie_pom'], ['hat_phones'], ['hat_crown'], ['hat_ears'], ['hat_santa', 'hat_santa_fur'],
+  ['hat_wizard', 'hat_wizard_trim'], ['hat_top', 'hat_top_band'], ['hat_cowboy', 'hat_cowboy_band'], ['hat_pirate', 'hat_pirate_trim', 'hat_pirate_skull']];
+const HAT_COVERS = [0, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1]; // под этими уборами верх причёски убираем
+const GLASSES = [[], ['glasses_round'], ['glasses_square'], ['glasses_3d', 'glasses_3d_lens'], ['glasses_dark'], ['glasses_mask']];
 const BEARD = [[], ['beard_mustache'], ['beard_full']];
-const TOP = [['top_tee', 'top_tee_arms'], ['top_hoodie'], ['top_sweater']];
+const TOP = [['top_tee', 'top_tee_arms'], ['top_hoodie'], ['top_sweater'], ['top_suit', 'top_suit_shirt', 'top_suit_bow'], ['top_robe', 'top_robe_scarf']];
 const HELD = ['prop_popcorn', 'prop_cola', null];
 
 const SIZES = { skin: SKINS.length, hairColor: HAIR_COLORS.length, color: COLORS.length, hatColor: COLORS.length, ...Object.fromEntries(Object.entries(OPTIONS).map(([k, v]) => [k, v.length])) };
-const DEFAULT = { skin: 1, hair: 1, hairColor: 1, hat: 0, hatColor: 0, glasses: 0, beard: 0, top: 1, color: 3, held: 0 };
+const DEFAULT = { skin: 1, hair: 1, hairColor: 1, hat: 0, hatColor: 0, glasses: 0, beard: 0, top: 1, color: 3, held: 0, stickers: 0 };
 export const cleanLook = (look) => Object.fromEntries(Object.entries(DEFAULT).map(([k, v]) => [k, Number.isInteger(look?.[k]) && look[k] >= 0 && look[k] < SIZES[k] ? look[k] : v]));
 export function randomLook() {
   const any = Object.fromEntries(Object.entries(SIZES).map(([k, n]) => [k, Math.floor(Math.random() * n)]));
@@ -31,6 +33,7 @@ export function randomLook() {
   if (Math.random() < 0.6) any.beard = 0;
   if (Math.random() < 0.5) any.glasses = 0;
   if (any.hairColor > 5 && Math.random() < 0.6) any.hairColor = Math.floor(Math.random() * 5);
+  delete any.stickers; // стикеры человек выбирает сам
   return any;
 }
 
@@ -43,6 +46,7 @@ const CLAP_RATE = 3.6;
 export const clapBeat = (clap, now) => ((now - clap.start) / 1000) * clap.rate;
 
 export function createPeople(models) {
+  let lite = false;
   const { rig, bones: BONES } = models.head;
   const shoulder = V(...rig.shoulder);
   const chestAt = V(0, 0.72, 0.14);
@@ -103,7 +107,11 @@ export function createPeople(models) {
       held = l.held;
       // Ведёрко на коленях поворачивается вместе с человеком, стакан стоит в подлокотнике.
       if (held === 0) { chest.add(prop); prop.position.set(0, 0.775, -0.17).sub(chestAt); } else { root.add(prop); prop.position.set(0.515, 0.7, -0.22); }
-      const mat = (color, roughness, extra) => new THREE.MeshStandardMaterial({ color, roughness, vertexColors: true, ...extra });
+      const mat = (color, roughness, extra = {}) => {
+        if (!lite) return new THREE.MeshStandardMaterial({ color, roughness, vertexColors: true, ...extra });
+        const { metalness, ...rest } = extra;
+        return new THREE.MeshLambertMaterial({ color, vertexColors: true, ...rest });
+      };
       const hair = HAIR_COLORS[l.hairColor];
       materials = {
         skin: mat(SKINS[l.skin], 0.6), hair: mat(hair, 0.55), cloth: mat(COLORS[l.color], 0.92), jeans: mat('#36486e', 0.95),
@@ -155,6 +163,7 @@ export function createPeople(models) {
     let clap = null;
     let lean = 0;
     let open = 0;
+    let talking = false;
     let lids = 0;
     let brows = 0;
     let rise = 0;
@@ -230,6 +239,15 @@ export function createPeople(models) {
         wantRise = 0.028;
         wantTilt = 0.2;
         no = Math.sin(k * Math.PI * 4) * 0.07;
+      } else if (act?.kind === 'flinch') { // прилетело попкорном
+        right = left = { at: V(0.12, 1.3, -0.2), fingers: V(-0.35, 0.9, -0.1), palm: V(-0.25, 0.1, -1) };
+        speed = 30;
+        wantLids = 1;
+        wantLean = 0.12;
+        shake = Math.sin(t * 45) * 0.012;
+      } else if (act?.kind === 'raise') { // «я готов»
+        right = { at: V(0.27, 1.52, -0.08), fingers: V(0.05, 1, -0.05), palm: V(0, 0, -1) };
+        speed = 12;
       } else if (act?.kind === 'popcorn') {
         const back = { at: V(0.27, 1.3, 0.1), fingers: V(0, 1, 0.35), palm: V(-0.2, 0.2, -1) };
         const out = { at: V(0.17, 1.3, -0.3), fingers: V(0, 0.45, -1), palm: V(0, -0.8, -0.6) };
@@ -262,6 +280,7 @@ export function createPeople(models) {
         play('bite');
       }
 
+      if (talking) wantOpen = Math.max(wantOpen, 0.18 + 0.42 * Math.abs(Math.sin(t * 11) * Math.sin(t * 4.3 + 1)));
       const ease = 1 - Math.exp(-dt * speed);
       reach(arms[0], right, ease);
       reach(arms[1], left, ease);
@@ -293,7 +312,7 @@ export function createPeople(models) {
       }
     }
 
-    const LENGTH = { whistle: 1100, boo: 2000, shrug: 2400, popcorn: 750, laugh: 2600, fear: 2400, sleep: 4500, bite: 2600 };
+    const LENGTH = { whistle: 1100, boo: 2000, shrug: 2400, flinch: 900, raise: 1800, popcorn: 750, laugh: 2600, fear: 2400, sleep: 4500, bite: 2600 };
     function play(kind, now = performance.now()) {
       if (kind === 'clap') {
         clap = clap && now < clap.until ? { ...clap, until: now + 2600 } : { start: now, until: now + 2600, rate: CLAP_RATE + (own % 1) * 0.7 };
@@ -305,8 +324,9 @@ export function createPeople(models) {
 
     return {
       root, head, dress, update, play,
+      talk: (on) => { talking = on; },
       dispose() { for (const m of Object.values(materials)) m.dispose(); skeleton.dispose(); },
     };
   }
-  return { make, kernel: models.geometry('kernel') };
+  return { make, setLite: (v) => { lite = v; }, kernel: models.geometry('kernel') };
 }

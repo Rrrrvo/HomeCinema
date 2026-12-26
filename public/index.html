@@ -20,7 +20,7 @@
       integrity: Object.fromEntries(Object.entries(files).map(([f, hash]) => [base + f, hash])),
     });
     document.head.append(map);
-    for (const href of ['/app.js', '/hall.js', '/steady.js', '/models.js', '/people.js', '/interior.js', '/popcorn.js', '/sound.js', ...Object.keys(files).map((f) => base + f)]) {
+    for (const href of ['/app.js', '/hall.js', '/steady.js', '/models.js', '/people.js', '/interior.js', '/popcorn.js', '/sound.js', '/voice.js', '/halls.js', '/sky.js', ...Object.keys(files).map((f) => base + f)]) {
       const link = document.createElement('link');
       link.rel = 'modulepreload';
       link.href = href;
@@ -38,9 +38,11 @@
 </head>
 <body class="lobby">
   <div id="stage"></div>
+  <div id="trailer" hidden></div>
   <canvas id="hall"></canvas>
   <div id="floaters" aria-hidden="true"></div>
   <p id="subText"></p>
+  <div id="card" hidden><p id="cardTitle"></p><p id="cardBig"></p><p id="cardSmall"></p></div>
 
   <form id="join">
     <h1>Домашний кинотеатр</h1>
@@ -69,8 +71,17 @@
           <button id="mediaGo" class="primary">Показать</button>
           <button id="mediaCancel">Отмена</button>
         </div>
+        <button id="trailerNext" class="quiet" hidden>Следующий трейлер</button>
       </div>
+      <button id="fromStart" hidden>Смотреть с начала</button>
       <button id="stopSource" class="quiet" hidden>Убрать с экрана</button>
+      <div id="queueWrap" hidden>
+        <ol id="queue" aria-label="Очередь"></ol>
+        <div class="row">
+          <button id="queueNext" hidden>Следующая серия</button>
+          <button id="queueAdd" class="quiet">Добавить серии</button>
+        </div>
+      </div>
       <label class="inline">Качество для зрителей
         <select id="quality" aria-describedby="qualityHint">
           <option value="4">до 4 Мбит/с</option>
@@ -79,6 +90,26 @@
         </select>
       </label>
       <p id="qualityHint" class="muted small">Чем больше, тем чётче картинка у зрителей, но тем быстрее нужен ваш интернет. Если он не справляется, кинотеатр сам снизит качество.</p>
+    </section>
+    <section>
+      <h2>Сеанс</h2>
+      <button id="askReady">Спросить «Все готовы?»</button>
+      <div class="row">
+        <button id="breakBtn">Антракт</button>
+        <select id="breakLong" aria-label="Сколько длится антракт"><option value="5">5 минут</option><option value="10" selected>10 минут</option><option value="15">15 минут</option></select>
+      </div>
+      <label class="check"><input id="trailers" type="checkbox" checked> Трейлеры, пока готовится фильм</label>
+      <button id="trailerEdit" class="quiet" aria-expanded="false" aria-controls="trailerBox">Каналы с трейлерами</button>
+      <div id="trailerBox" hidden>
+        <ul id="trailerChannels"></ul>
+        <form class="row linkrow" id="trailerForm">
+          <input id="trailerLink" maxlength="200" placeholder="Ссылка на канал или @имя" aria-label="Ссылка на канал YouTube" autocomplete="off">
+          <button id="trailerAdd">Добавить</button>
+        </form>
+        <p id="trailerHint" class="muted small" role="status"></p>
+        <button type="button" id="trailerReset" class="quiet" hidden>Вернуть как было</button>
+      </div>
+      <label class="inline" id="sceneWrap">Зал <select id="scene"></select></label>
     </section>
     <section>
       <h2>Позвать зрителей</h2>
@@ -101,8 +132,12 @@
       <h2>Зрители</h2>
       <ul id="viewers"></ul>
       <p id="noViewers" class="muted">Пока никого</p>
+      <button id="testLink">Проверить связь</button>
+      <p id="linkResult" class="muted" role="status"></p>
+      <button id="useQuality" hidden></button>
       <label class="check"><input id="newcomers" type="checkbox" checked> Новым зрителям сразу разрешать паузу</label>
-      <label class="check"><input id="noise" type="checkbox"> Шумные реакции зрителям: хлопки, свист, крики и попкорн в экран</label>
+      <label class="check"><input id="voice" type="checkbox"> Голосовой чат: зрители могут говорить по кнопке</label>
+      <label class="check"><input id="noise" type="checkbox"> Шумные реакции зрителям: хлопки, свист, «фууу» и попкорн</label>
     </section>
   </aside>
 
@@ -111,7 +146,24 @@
     <form id="chatForm"><input id="chatInput" maxlength="400" placeholder="Написать в чат (Enter)" autocomplete="off"></form>
   </section>
 
+  <p id="speaking" hidden></p>
+  <div id="micBox" role="group" aria-label="Микрофон" hidden>
+    <label for="micList">Микрофон</label>
+    <select id="micList"></select>
+    <div id="micTrack" aria-hidden="true"><div id="micLevel"></div></div>
+    <p id="micHint" class="muted" role="status"></p>
+  </div>
+  <div id="stageBox" hidden>
+    <p id="stageLine"></p>
+    <div class="row">
+      <button id="readyBtn" class="primary">Я готов</button>
+      <button id="goBtn" class="primary"></button>
+      <button id="moreBtn">Ещё 5 минут</button>
+      <button id="offBtn">Отменить</button>
+    </div>
+  </div>
   <div id="notice" role="status" hidden></div>
+  <p id="trailerLine" class="ui" hidden></p>
   <button id="unblock" class="primary" hidden>Включить видео</button>
 
   <footer id="bar" class="ui">
@@ -128,7 +180,9 @@
       <span id="fx" hidden></span>
       <label class="inline" id="subsWrap" title="Субтитры" hidden><span data-icon="subs"></span><select id="subs" aria-label="Субтитры"></select></label>
       <label class="inline" id="volumeWrap" title="Громкость"><span data-icon="volume"></span><input id="volume" aria-label="Громкость" type="range" min="0" max="100" value="80"></label>
+      <span id="micWrap" hidden><button id="mic" class="icon"></button><button id="micPick" class="icon" aria-expanded="false" aria-controls="micBox"></button></span>
       <button id="dress" class="icon"></button>
+      <button id="lite" class="icon"></button>
       <button id="flat" class="icon"></button>
       <button id="full" class="icon"></button>
       <button id="hostToggle" class="icon" hidden></button>

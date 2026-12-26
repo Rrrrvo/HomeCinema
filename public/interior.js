@@ -1,6 +1,9 @@
 // Сам зал: стены, кресла, занавес, звёзды на потолке. Свет просчитан заранее в Blender (art/hall.py)
 // и лежит в картинках: отдельно от трёх частей экрана и отдельно от ламп, карниза и ступеней.
 import * as THREE from 'three';
+import { loadModels } from './models.js';
+import { HALLS } from './halls.js';
+import { makeSky } from './sky.js';
 
 const SURFACES = { // цвет, блеск, ворс и рисунок поверхности
   carpet: { color: '#ffffff', map: 'carpet', scale: 0.42 },
@@ -41,6 +44,7 @@ const VERTEX = `
 
 const FRAGMENT = `
   varying vec3 vPos; varying vec3 vLocal; varying vec3 vNor; varying vec2 vLight;
+  uniform vec3 tint[3], low, dark, fill;
   uniform sampler2D lightScreen, lightHouse, map;
   uniform vec3 scaleScreen, scaleHouse, color, zone[3], screenBox;
   uniform float house, time, playing, mapScale, gloss, metal, sheen, power;
@@ -48,35 +52,54 @@ const FRAGMENT = `
 
   float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 
+  #ifdef LITE
+  vec3 picture(vec3 p, vec3 n) {
+    vec3 a = abs(n);
+    return texture2D(map, (a.y > a.x && a.y > a.z ? p.xz : a.x > a.z ? p.zy : p.xy) * mapScale).rgb;
+  }
+  #else
   vec3 picture(vec3 p, vec3 n) { // рисунок ложится по той оси, куда смотрит поверхность
     vec3 a = abs(n), dx = dFdx(p), dy = dFdy(p);
     if (a.y > a.x && a.y > a.z) return textureGrad(map, p.xz * mapScale, dx.xz * mapScale, dy.xz * mapScale).rgb;
     if (a.x > a.z) return textureGrad(map, p.zy * mapScale, dx.zy * mapScale, dy.zy * mapScale).rgb;
     return textureGrad(map, p.xy * mapScale, dx.xy * mapScale, dy.xy * mapScale).rgb;
   }
+  #endif
 
   void main() {
     vec3 n = normalize(vNor) * (gl_FrontFacing ? 1.0 : -1.0);
     vec3 look = normalize(cameraPosition - vPos);
-    vec3 s = texture2D(lightScreen, vLight).rgb; s = s * s * s * scaleScreen;
-    vec3 h = texture2D(lightHouse, vLight).rgb; h = h * h * h * scaleHouse;
-    float home = mix(0.012, 1.0, house);
-    vec3 light = (s.r * zone[0] + s.g * zone[1] + s.b * zone[2]) * 26.0;
-    light += h.r * vec3(1.0, 0.74, 0.5) * 7.0 * home + h.g * vec3(1.0, 0.76, 0.52) * 7.0 * home;
-    light += h.b * vec3(1.0, 0.6, 0.28) * mix(0.35, 1.2, house);
-    light += vec3(0.011, 0.0095, 0.011) + vec3(0.05, 0.036, 0.031) * house;
+    #ifdef FAR
+      // Деревья и поле вокруг площадки: луна и отсвет экрана считаются на ходу.
+      vec3 to = vec3(0.0, screenBox.z, -9.0) - vPos; float away = dot(to, to); to /= sqrt(away);
+      float moon = 0.3 + 0.7 * max(dot(n, vec3(-0.55, 0.69, -0.47)), 0.0);
+      vec3 light = (zone[0] + zone[1] + zone[2]) * 270.0 * max(-to.z, 0.0) * (0.25 + 0.75 * max(dot(n, to), 0.0)) / (away + 20.0);
+      light += tint[1] * mix(low.y, 1.0, house) * 0.055 * moon;
+      light += tint[0] * mix(low.x, 1.0, house) * 0.5 * (0.5 + 0.5 * max(dot(n, normalize(vec3(0.0, 5.0, 3.0) - vPos)), 0.0)) / (1.0 + 0.012 * dot(vPos.xz - vec2(0.0, 3.0), vPos.xz - vec2(0.0, 3.0)));
+      light += dark;
+    #else
+      vec3 s = texture2D(lightScreen, vLight).rgb; s = s * s * s * scaleScreen;
+      vec3 h = texture2D(lightHouse, vLight).rgb; h = h * h * h * scaleHouse;
+      vec3 light = (s.r * zone[0] + s.g * zone[1] + s.b * zone[2]) * 26.0;
+      light += h.r * tint[0] * mix(low.x, 1.0, house) + h.g * tint[1] * mix(low.y, 1.0, house) + h.b * tint[2] * mix(low.z, 1.0, house);
+      light += dark + fill * house;
+    #endif
     vec3 base = color;
     #ifdef PICTURE
       base *= picture(vLocal, n);
     #endif
+    #ifdef FAR
+      base *= 1.0 + 0.28 * sin(vPos.x * 1.9 + sin(vPos.z * 2.3)) * sin(vPos.y * 2.7 + vPos.z * 1.3) + 0.12 * sin(vPos.x * 5.1 + vPos.y * 6.3) * sin(vPos.z * 5.7);
+    #endif
     vec3 c = base * light * (1.0 - 0.5 * metal);
     float facing = max(dot(n, look), 0.0);
     if (sheen > 0.0) c += (base * 1.6 + 0.02) * light * sheen * pow(1.0 - facing, 2.5);
+    #ifndef LITE
     if (gloss > 0.0) {
       // Отражение экрана: пускаем луч и смотрим, попал ли он в прямоугольник экрана.
       vec3 r = reflect(-look, n);
       float fres = mix(0.05 + 0.5 * pow(1.0 - facing, 5.0), 1.0, metal);
-      vec3 tint = mix(vec3(1.0), base * 1.6, metal);
+      vec3 own = mix(vec3(1.0), base * 1.6, metal);
       if (r.z < -0.01) {
         float t = (-9.0 - vPos.z) / r.z;
         vec3 q = vPos + r * t;
@@ -84,15 +107,17 @@ const FRAGMENT = `
         vec2 e = smoothstep(vec2(soft), vec2(-soft), abs(q.xy - vec2(0.0, screenBox.z)) - screenBox.xy * 0.5);
         float k = clamp(q.x / screenBox.x + 0.5, 0.0, 1.0) * 2.0;
         vec3 shine = k < 1.0 ? mix(zone[0], zone[1], k) : mix(zone[1], zone[2], k - 1.0);
-        c += shine * tint * e.x * e.y * fres * gloss * step(0.0, t);
+        c += shine * own * e.x * e.y * fres * gloss * step(0.0, t);
       }
       // Мягкий блик от ламп и карниза.
-      c += tint * light * (0.35 + 1.4 * pow(max(r.y * 0.5 + 0.5, 0.0), 3.0)) * fres * gloss * 1.3;
+      c += own * light * (0.35 + 1.4 * pow(max(r.y * 0.5 + 0.5, 0.0), 3.0)) * fres * gloss * 1.3;
     }
+    #endif
     if (glowKind == 0) c = color * power * mix(0.02, 1.0, house) * (0.45 + 0.75 * facing);
-    if (glowKind == 1) c = color * power * home;
+    if (glowKind == 1) c = color * power * mix(low.y, 1.0, house);
     if (glowKind == 2) c = color * power * mix(0.28, 1.0, house);
     if (glowKind == 3) c = color * power * mix(0.05, 1.0, playing);
+    if (glowKind == 5) c = mix(color, vec3(1.0, 0.75, 0.3), smoothstep(1.2, 0.4, vLocal.y)) * power * (0.75 + 0.25 * sin(time * 9.0 + vLocal.z * 14.0) * sin(time * 5.3 + vLocal.y * 9.0));
     #ifdef STARS
       vec2 g = vPos.xz * 2.6; vec2 id = floor(g); vec2 f = fract(g) - 0.5;
       float a = hash(id), b = hash(id + 7.7);
@@ -109,79 +134,138 @@ const FRAGMENT = `
     #include <colorspace_fragment>
   }`;
 
-export async function buildInterior(scene, models, { seats, screen, maxAnisotropy }) {
+const PICTURES = ['carpet', 'cloth', 'wood', 'grass', 'plate'];
+const LIGHTS = ['room_screen', 'room_house', 'seats_screen', 'seats_house'];
+
+export async function buildInterior(scene, mainModels, { seats, screen, maxAnisotropy }) {
   const loader = new THREE.TextureLoader();
   const load = (name) => loader.loadAsync(`/models/${name}.webp`);
-  const names = ['room_screen', 'room_house', 'seats_screen', 'seats_house', 'carpet', 'cloth', 'wood'];
-  const tex = Object.fromEntries(await Promise.all(names.map(async (n) => [n, await load(n)])));
-  for (const n of names.slice(0, 4)) { tex[n].generateMipmaps = false; tex[n].minFilter = THREE.LinearFilter; }
-  for (const n of names.slice(4)) {
-    tex[n].wrapS = tex[n].wrapT = THREE.RepeatWrapping;
-    tex[n].colorSpace = THREE.SRGBColorSpace;
-    tex[n].anisotropy = Math.min(8, maxAnisotropy);
-  }
+  const pictures = Object.fromEntries(await Promise.all(PICTURES.map(async (n) => {
+    const t = await load(n);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = Math.min(8, maxAnisotropy);
+    return [n, t];
+  })));
 
   const zones = [0, 1, 2].map(() => new THREE.Color('#5a4030'));
   const shared = {
     zone: { value: zones }, house: { value: 1 }, time: { value: 0 }, playing: { value: 0 },
-    screenBox: { value: new THREE.Vector3(screen.w, screen.h, screen.y) }, tiles: { value: new THREE.Vector2(...models.head.tiles) },
+    screenBox: { value: new THREE.Vector3(screen.w, screen.h, screen.y) },
   };
-  const light = models.head.light;
-  const material = (name, group) => {
-    const s = SURFACES[name];
-    return new THREE.ShaderMaterial({
-      vertexShader: VERTEX,
-      fragmentShader: FRAGMENT,
-      side: name === 'curtain' || name === 'gold' ? THREE.DoubleSide : THREE.FrontSide,
-      defines: { ...(s.map && { PICTURE: 1 }), ...(s.stars && { STARS: 1 }) },
-      uniforms: {
-        ...shared,
-        lightScreen: { value: tex[`${group}_screen`] }, lightHouse: { value: tex[`${group}_house`] },
-        scaleScreen: { value: new THREE.Vector3(...light[`${group}_screen`]) }, scaleHouse: { value: new THREE.Vector3(...light[`${group}_house`]) },
-        color: { value: new THREE.Color(s.color) }, map: { value: tex[s.map] || null }, mapScale: { value: s.scale || 1 },
-        gloss: { value: s.gloss || 0 }, metal: { value: s.metal || 0 }, sheen: { value: s.sheen || 0 },
-        glowKind: { value: s.glow ?? -1 }, power: { value: s.power || 1 },
-      },
-    });
-  };
+  let lite = false;
 
-  const [cols] = models.head.tiles;
-  const tiles = new THREE.InstancedBufferAttribute(new Float32Array(seats.flatMap((_, i) => [i % cols, Math.floor(i / cols)])), 2);
-  const seatMeshes = [];
-  const m = new THREE.Matrix4();
-  for (const full of models.names) {
-    const [group, name] = full.split(':');
-    const geo = models.geometry(full);
-    if (group === 'room') {
-      const mesh = new THREE.Mesh(geo, material(name, 'room'));
-      mesh.matrixAutoUpdate = false;
-      scene.add(mesh);
-      continue;
+  // Собирает один зал. Бархатный и «Старый театр» — одна геометрия в разных цветах.
+  async function build(spec) {
+    const files = spec.files ? `${spec.files}_` : '';
+    const [models, ...lights] = await Promise.all([spec.files ? loadModels(`/models/${spec.files}.bin`) : mainModels, ...LIGHTS.map((n) => load(files + n))]);
+    const tex = Object.fromEntries(LIGHTS.map((n, i) => [n, lights[i]]));
+    for (const t of lights) { t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; }
+    const group = new THREE.Group();
+    const materials = [];
+    const { light, tiles: grid } = models.head;
+    const own = {
+      ...shared, tiles: { value: new THREE.Vector2(...grid) },
+      tint: { value: spec.tint.map((c) => new THREE.Vector3(...c)) }, low: { value: new THREE.Vector3(...spec.low) },
+      dark: { value: new THREE.Vector3(...spec.dark) }, fill: { value: new THREE.Vector3(...spec.fill) },
+    };
+    const material = (name, part) => {
+      const s = spec.surfaces?.[name] || SURFACES[name];
+      const m = new THREE.ShaderMaterial({
+        vertexShader: VERTEX,
+        fragmentShader: FRAGMENT,
+        side: ['curtain', 'gold', 'leaf', 'hull', 'lamp', 'trim'].includes(name) ? THREE.DoubleSide : THREE.FrontSide,
+        defines: { ...(s.map && { PICTURE: 1 }), ...(s.stars && { STARS: 1 }), ...(s.far && { FAR: 1 }), ...(lite && { LITE: 1 }) },
+        uniforms: {
+          ...own,
+          lightScreen: { value: tex[`${part}_screen`] }, lightHouse: { value: tex[`${part}_house`] },
+          scaleScreen: { value: new THREE.Vector3(...light[`${part}_screen`]) }, scaleHouse: { value: new THREE.Vector3(...light[`${part}_house`]) },
+          color: { value: new THREE.Color(s.color) }, map: { value: pictures[s.map] || null }, mapScale: { value: s.scale || 1 },
+          gloss: { value: s.gloss || 0 }, metal: { value: s.metal || 0 }, sheen: { value: s.sheen || 0 },
+          glowKind: { value: s.glow ?? -1 }, power: { value: s.power || 1 },
+        },
+      });
+      materials.push(m);
+      return m;
+    };
+
+    const tiles = new THREE.InstancedBufferAttribute(new Float32Array(seats.flatMap((_, i) => [i % grid[0], Math.floor(i / grid[0])])), 2);
+    const seatMeshes = [];
+    const at = new THREE.Matrix4();
+    for (const full of models.names) {
+      const [part, name] = full.split(':');
+      const geo = models.geometry(full);
+      if (part !== 'seat') {
+        const mesh = new THREE.Mesh(geo, material(name, 'room'));
+        mesh.matrixAutoUpdate = false;
+        group.add(mesh);
+        continue;
+      }
+      geo.setAttribute('tile', tiles);
+      const mesh = new THREE.InstancedMesh(geo, material(name, 'seats'), seats.length);
+      seats.forEach((p, i) => mesh.setMatrixAt(i, at.makeTranslation(p)));
+      mesh.computeBoundingSphere();
+      group.add(mesh);
+      seatMeshes.push(mesh);
     }
-    geo.setAttribute('tile', tiles);
-    const mesh = new THREE.InstancedMesh(geo, material(name, 'seats'), seats.length);
-    seats.forEach((p, i) => mesh.setMatrixAt(i, m.makeTranslation(p)));
-    mesh.computeBoundingSphere();
-    scene.add(mesh);
-    seatMeshes.push(mesh);
+    if (spec.exits) for (const x of [-8.05, 8.05]) group.add(exitSign(x));
+    const sky = spec.sky ? makeSky(spec.sky, shared, lite) : null;
+    if (sky) { group.add(sky.mesh); materials.push(sky.mesh.material); }
+    group.visible = false;
+    scene.add(group);
+    return { spec, group, materials, seats: seatMeshes, sky };
   }
 
-  for (const x of [-8.05, 8.05]) scene.add(exitSign(x));
+  const built = new Map(); // собираем зал, только когда его включили
+  const ready = (i) => {
+    if (!built.has(i)) {
+      const job = build(HALLS[i]);
+      built.set(i, job);
+      job.catch(() => built.delete(i));
+    }
+    return built.get(i);
+  };
   const beam = projectorBeam(screen);
   scene.add(beam);
+  const seatList = []; // тот же массив для всех залов: по нему ищут кресло под курсором
+  let current = null;
+  let wanted = 0;
+  async function setScene(i) {
+    wanted = i;
+    const next = await ready(i);
+    if (wanted !== i || current === next) return current;
+    if (current) current.group.visible = false;
+    current = next;
+    next.group.visible = true;
+    for (const m of next.materials) applyLite(m);
+    seatList.splice(0, seatList.length, ...next.seats);
+    return next;
+  }
+  function applyLite(m) {
+    if (!!m.defines.LITE === lite) return;
+    if (lite) m.defines.LITE = 1; else delete m.defines.LITE;
+    m.needsUpdate = true;
+  }
+  await setScene(0);
 
   return {
     zones,
-    seats: seatMeshes,
-    update(now, house, playing) {
+    seats: seatList,
+    setScene,
+    update(now, house, playing, eye) {
       shared.house.value = house;
       shared.time.value = (now / 1000) % 1000;
       shared.playing.value += ((playing ? 1 : 0) - shared.playing.value) * 0.05;
+      current.sky?.mesh.position.copy(eye);
       const u = beam.material.uniforms;
       u.time.value = shared.time.value;
       u.color.value.copy(zones[0]).add(zones[1]).add(zones[2]).multiplyScalar(1 / 3);
       u.power.value = shared.playing.value * (1 - house * 0.6);
-      beam.visible = shared.playing.value > 0.02;
+      beam.visible = !lite && shared.playing.value > 0.02;
+    },
+    setLite(v) {
+      lite = v;
+      for (const m of current.materials) applyLite(m);
     },
   };
 }
@@ -225,7 +309,7 @@ function projectorBeam({ w, h, y, z }) {
       void main() {
         float dust = 0.8 + 0.2 * sin(p.x * 1.3 + p.y * 2.1 + time * 0.5) * sin(p.z * 0.9 - time * 0.35);
         float a = pow(1.0 - t, 1.6) * 0.16 * dust * smoothstep(0.6, 3.0, distance(cameraPosition, p));
-        gl_FragColor = vec4(color * a * power, 1.0);
+        gl_FragColor = vec4(color * a * power, 0.0);
         #include <colorspace_fragment>
       }`,
   }));

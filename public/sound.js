@@ -278,7 +278,7 @@ export function createSound() {
     booBuffer = toBuffer(sides);
   }
 
-  function popcorn(where) {
+  function popcorn(where, _id, at) {
     const t = ctx.currentTime;
     const toss = noise(0.25);
     const f = ctx.createBiquadFilter();
@@ -289,28 +289,48 @@ export function createSound() {
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.52);
     toss.connect(f).connect(g).connect(place(where, 1));
     toss.start(t + 0.28);
-    const screen = place({ pan: 0, far: 5 }, 0.7);
+    const screen = at ? place(at, 0.3) : place({ pan: 0, far: 5 }, 0.7); // в голову соседу попадает мягче, чем в экран
     for (let i = 0; i < 11; i++) { // дробь по экрану
       const s = ctx.createBufferSource();
       const v = ctx.createGain();
       s.buffer = clapBuffers[i % clapBuffers.length];
-      s.playbackRate.value = 1.9 + Math.random() * 0.9;
+      s.playbackRate.value = (at ? 1.1 : 1.9) + Math.random() * 0.9;
       v.gain.value = 0.25 + Math.random() * 0.4;
       s.connect(v).connect(screen);
-      s.start(t + 1.45 + Math.random() * 0.45);
+      s.start(t + (at ? 0.9 : 1.45) + Math.random() * (at ? 0.3 : 0.45));
     }
   }
 
+  // Звонок к началу: три мягких удара колокольчика.
+  function bell() {
+    if (!ctx) return;
+    const out = place({ pan: 0, far: 2 }, 0.5);
+    [0, 0.55, 1.1].forEach((at, i) => {
+      const t = ctx.currentTime + 0.05 + at;
+      for (const [k, v] of [[1, 1], [2.76, 0.4], [5.4, 0.16]]) {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.frequency.value = [659, 523, 784][i] * k;
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(v * 0.5, t + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.0008, t + 1.9 / k ** 0.6);
+        osc.connect(g).connect(out);
+        osc.start(t);
+        osc.stop(t + 2);
+      }
+    });
+  }
+
   return {
-    start,
+    start, bell,
     setVolume: (v) => { level = v; apply(); },
     setMuted: (v) => { muted = v; apply(); },
-    play(kind, id, where, clap) {
+    play(kind, id, where, clap, at) {
       if (!ctx) return;
       if (kind === 'clap') claps.set(id, { ...clap, beat: claps.get(id)?.start === clap.start ? claps.get(id).beat : 0, place: where });
       else {
         if (kind === 'boo') booing.set(id, performance.now() + 2600);
-        ({ whistle, boo, popcorn })[kind]?.(where);
+        ({ whistle, boo, popcorn })[kind]?.(where, id, at);
       }
     },
     leave: (id) => { claps.delete(id); booing.delete(id); },

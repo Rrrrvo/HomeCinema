@@ -18,12 +18,20 @@ ol, ul { list-style: none; }
 #stage, #hall, #floaters { position: fixed; inset: 0; width: 100%; height: 100%; }
 #stage { background: #000; }
 #stage video { width: 100%; height: 100%; object-fit: contain; display: block; }
+/* Лежит под залом: виден сквозь экран. Положение каждый кадр считает hall.js */
+#trailer { position: fixed; left: 0; top: 0; width: 1280px; height: 720px; transform-origin: 0 0; pointer-events: none; background: #000; }
+#trailer iframe { width: 100%; height: 100%; border: 0; display: block; }
+body.flat #trailer { transform: none !important; width: 100%; height: 100%; }
 #hall { touch-action: none; cursor: grab; }
 #hall.drag { cursor: grabbing; }
 #hall.seat { cursor: pointer; }
+#hall.throw { cursor: crosshair; }
 body.flat #hall { visibility: hidden; }
 #floaters { pointer-events: none; overflow: hidden; }
 .floater { position: absolute; bottom: calc(var(--bar, 120px) + 45px); font-size: 44px; animation: rise 3.2s ease-out forwards; text-align: center; }
+.sticker { display: inline-block; width: 1.5em; height: 1.5em; object-fit: contain; vertical-align: middle; -webkit-user-drag: none; }
+.floater .sticker { width: 92px; height: 92px; display: block; margin: 0 auto; }
+.demo { display: flex; justify-content: flex-end; gap: 8px; font-size: 24px; }
 .floater small { display: block; font-size: 12px; color: var(--ink); text-shadow: 0 1px 3px #000; }
 .corn {
   position: absolute; left: 0; top: 0; width: 26px; height: 24px; opacity: 0; animation: fly 2.6s linear forwards;
@@ -104,6 +112,52 @@ progress { width: 100%; accent-color: var(--amber); }
 #viewers li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
 #viewers .state { color: var(--muted); text-align: right; }
 #viewers .check { flex-basis: 100%; }
+#linkResult { white-space: pre-line; }
+#linkResult:empty { display: none; }
+#queueWrap, #trailerBox, #trailerChannels { display: grid; gap: 8px; }
+#trailerChannels { gap: 2px; }
+#trailerChannels li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#trailerChannels button { border: 0; padding: 0 8px 2px; font-size: 19px; }
+#queue { display: grid; gap: 2px; max-height: 190px; overflow: auto; }
+#queue:empty, #trailerHint:empty { display: none; }
+#queue li { display: flex; align-items: center; gap: 8px; }
+#queue .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#queue .state { color: var(--muted); font-size: 13px; }
+#queue button { border: 0; padding: 0 8px 2px; font-size: 19px; }
+.icon[aria-pressed=true] { background: var(--amber); color: #241509; border-color: transparent; }
+#mic { touch-action: none; user-select: none; }
+#micWrap { display: inline-flex; }
+#mic { border-radius: 9px 0 0 9px; }
+#micPick { width: 24px; border-left: 0; border-radius: 0 9px 9px 0; }
+#micPick svg { width: 16px; height: 16px; }
+#micBox {
+  position: fixed; right: 16px; bottom: calc(var(--bar, 120px) + 10px); z-index: 6; width: min(330px, calc(100vw - 32px));
+  padding: 14px 16px; display: grid; gap: 10px; border-radius: 12px; background: #1b0f12; border: 1px solid var(--line);
+}
+#micBox select { width: 100%; min-width: 0; }
+#micTrack { height: 8px; border-radius: 4px; overflow: hidden; background: rgba(255, 235, 210, .16); }
+#micLevel { height: 100%; background: var(--amber); transform: scaleX(0); transform-origin: left; transition: transform .08s linear; }
+#mic.live { box-shadow: 0 0 0 4px rgba(240, 195, 122, .35); }
+
+#stageBox {
+  position: fixed; left: 50%; bottom: calc(var(--bar, 120px) + 14px); transform: translateX(-50%); max-width: min(520px, calc(100vw - 32px));
+  padding: 14px 16px; display: grid; gap: 10px; text-align: center; border-radius: 12px; background: var(--panel); border: 1px solid var(--line);
+}
+#stageBox .row { justify-content: center; flex-wrap: wrap; }
+#stageBox .row > * { flex: none; }
+#speaking {
+  position: fixed; left: 16px; top: 16px; max-width: 50vw; padding: 5px 12px; border-radius: 8px; background: rgba(13, 8, 9, .72);
+}
+#speaking::before { content: "Говорит: "; color: var(--muted); }
+#card {
+  position: fixed; inset: 0; display: grid; place-content: center; gap: 1vh; text-align: center; pointer-events: none;
+  background: radial-gradient(#5b3140, #170b10);
+}
+body:not(.flat) #card, body.lobby #stageBox, body.lobby #speaking, body.dressing #stageBox { display: none; }
+#cardTitle { font: 600 clamp(26px, 7vh, 76px)/1.2 Georgia, serif; }
+#cardBig { font: 600 clamp(80px, 30vh, 330px)/1 "Segoe UI", sans-serif; color: var(--amber); font-variant-numeric: tabular-nums; }
+#cardBig:empty { display: none; }
+#cardSmall { font-size: clamp(16px, 3.4vh, 34px); color: #d9bd98; padding: 0 5vw; }
 
 #chat { position: fixed; left: 16px; bottom: calc(var(--bar, 120px) - 8px); width: min(320px, calc(100vw - 32px)); display: grid; gap: 8px; }
 #log { display: grid; gap: 4px; max-height: 34vh; overflow: hidden; align-content: end; }
@@ -147,6 +201,12 @@ body.flat:not(.idle) #subText { bottom: calc(var(--bar, 120px) + 4px); }
   position: fixed; top: 16px; left: 50%; transform: translateX(-50%); max-width: min(480px, calc(100vw - 32px));
   padding: 10px 16px; border-radius: 8px; background: var(--panel); border: 1px solid var(--amber);
 }
+#trailerLine {
+  position: fixed; top: 16px; left: 50%; transform: translateX(-50%); width: max-content; max-width: min(560px, calc(100vw - 32px));
+  padding: 5px 12px; text-align: center; border-radius: 8px; background: rgba(13, 8, 9, .72); pointer-events: none;
+}
+#notice:not([hidden]) + #trailerLine { top: 92px; }
+body.lobby #trailerLine, body.dressing #trailerLine { display: none; }
 #unblock { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 18px; padding: 12px 24px; }
 
 body.flat .ui { transition: opacity .4s; }
@@ -161,6 +221,10 @@ body.flat.idle { cursor: none; }
 @media (max-width: 720px) {
   .panel { max-height: 55vh; }
   #volumeWrap { margin-left: 0; }
+  #volume { width: 48px; }
+  #bar button.icon { width: 36px; }
+  #bar #micPick { width: 24px; }
+  #stageBox { bottom: calc(var(--bar, 120px) + 52px); width: max-content; }
 }
 @media (prefers-reduced-motion: reduce) {
   .floater { animation-duration: 2s; animation-timing-function: steps(1); }

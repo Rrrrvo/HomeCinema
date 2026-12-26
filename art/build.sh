@@ -9,4 +9,12 @@ run avatar.py -- "$OUT"
 run hall.py -- "$OUT" build
 for what in "screen room" "house room" "screen seats" "house seats"; do run hall.py -- "$OUT" bake $what "$SAMPLES" "$SIZE"; done
 run denoise.py -- "$OUT"
+# Остальные залы: открытое небо, космос, гостиная
+for hall in open space home; do
+  export HALL=$hall
+  run hall.py -- "$OUT/$hall" build
+  for what in "screen room" "house room" "screen seats" "house seats"; do run hall.py -- "$OUT/$hall" bake $what "$SAMPLES" "$SIZE"; done
+  run denoise.py -- "$OUT/$hall"
+done
+unset HALL
 run pack.py -- "$OUT"

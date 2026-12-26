@@ -10,7 +10,7 @@ New-Item -ItemType Directory -Force $dist, $temp | Out-Null
 $node = (Get-Command node).Source
 $files = @(
   @{ From = $node; To = 'node.exe' }
-  foreach ($f in 'server.js', 'media.js', 'subs.js', 'package.json', 'config.example.json', 'ПРОЧТИ.md') { @{ From = "$root\$f"; To = $f } }
+  foreach ($f in 'server.js', 'media.js', 'subs.js', 'trailers.js', 'package.json', 'config.example.json', 'ПРОЧТИ.md') { @{ From = "$root\$f"; To = $f } }
   foreach ($d in 'public', 'assets', 'ffmpeg', 'cloudflared', 'node_modules\ws', 'node_modules\three\build') {
     Get-ChildItem -Recurse -File "$root\$d" | ForEach-Object { @{ From = $_.FullName; To = $_.FullName.Substring($root.Length + 1) } }
   }

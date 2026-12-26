@@ -1,5 +1,6 @@
 # Зал: стены, ступени, потолок, занавес, кресла и просчёт света.
 # blender --background --factory-startup --python art/hall.py -- <папка> build|bake [что именно] [образцов]
+# Переменная HALL=open|space|home собирает другой зал из halls.py.
 import sys, os, math, pickle
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bpy, bmesh, numpy as np
@@ -176,6 +177,8 @@ def seat():
 
 # ---------- материалы: здесь только отражающая способность для просчёта света ----------
 ALB = dict(carpet=.1, wood=.16, brass=.45, step=.1, stage=.12, night=.05, plaster=.42, cove=.5, wall=.12, panel=.16, lamp=.7, spot=.7, black=.015, port=.3, curtain=.16, gold=.45, velvet=.14, shell=.05, arm=.12, screen=.6)
+ROOM, SEAT, GLOW, HALL = room, seat, None, os.environ.get('HALL', '')
+if HALL: exec(compile(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'halls.py'), encoding='utf8').read(), 'halls.py', 'exec'))
 def to_objects(k, name):
     obs = []
     for m, bm in k.by.items():
@@ -220,9 +223,13 @@ def export(ob):
 
 if MODE == 'build':
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    k, lamps = room(); R = to_objects(k, 'room'); S = to_objects(seat(), 'seat')
+    k, lamps, *far = ROOM(); R = to_objects(k, 'room'); S = to_objects(SEAT(), 'seat'); far = to_objects(far[0], 'far') if far and far[0] else None
     unwrap(R, .0012); unwrap(S, .012, 50)
-    pickle.dump({'room': export(R), 'seat': export(S), 'lamps': lamps, 'tiles': (SGX, SGY)}, open(f'{OUT}/hall.pkl', 'wb'))
+    parts = {'room': export(R), 'seat': export(S), 'lamps': lamps, 'tiles': (SGX, SGY)}
+    if far:   # дальним деревьям просчитанный свет не нужен
+        far.data.uv_layers.new(name='light'); parts['far'] = export(far); bpy.data.objects.remove(far)
+        for m in parts['far'].values(): del m['uv']
+    pickle.dump(parts, open(f'{OUT}/hall.pkl', 'wb'))
     # все кресла одной сеткой: у каждого своё место на картинке со светом
     obs = []
     for i in range(ROWS * COLS):
@@ -246,6 +253,7 @@ def setup_light(which):
     """which: screen — три зоны экрана в каналах R, G, B; house — бра, карниз и ступени."""
     C3 = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
     glow = {'screen0': (0, 1.0), 'screen1': (1, 1.0), 'screen2': (2, 1.0)} if which == 'screen' else {'lamp': (0, 7.0), 'spot': (0, 40.0), 'cove': (1, 9.0), 'step': (2, 14.0), 'port': (2, 1.0)}
+    if GLOW and which == 'house': glow = GLOW
     for m in bpy.data.materials:
         m.use_nodes = True; n = m.node_tree; n.nodes.clear(); o = n.nodes.new('ShaderNodeOutputMaterial')
         if m.name in glow:
@@ -261,6 +269,7 @@ if MODE == 'bake':
     for d in p.devices: d.use = d.type == 'OPTIX'
     sc.render.engine = 'CYCLES'; sc.cycles.device = 'GPU'; sc.cycles.samples = samples; sc.cycles.max_bounces = 6; sc.cycles.diffuse_bounces = 6; sc.cycles.use_adaptive_sampling = False; sc.cycles.sample_clamp_indirect = 4
     w = bpy.data.worlds.new('w'); sc.world = w; w.use_nodes = True; w.node_tree.nodes['Background'].inputs[1].default_value = 0
+    if HALL and which == 'house': sky_light(w)
     setup_light(which); ob = bpy.data.objects[target]; img = bpy.data.images.new('L', size, size, alpha=False, float_buffer=True); img.colorspace_settings.name = 'Non-Color'
     for m in ob.data.materials:
         t = m.node_tree.nodes.new('ShaderNodeTexImage'); t.image = img; m.node_tree.nodes.active = t

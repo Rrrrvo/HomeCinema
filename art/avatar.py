@@ -426,6 +426,8 @@ cup = lathe('b', [(0, 0), (.046, 0), (.062, .16), (.068, .162), (.068, .174), (.
 st = mesh('s', lambda p: np.minimum(cap(p, (.012, .17, 0), (.018, .25, 0), .006), cap(p, (.018, .25, 0), (.055, .275, 0), .006)), (-.02, .15, -.02), (.08, .3, .02), .0035, 260, occ=one, tint=lambda p, n: np.tile(v(.9, .1, .12), (len(p), 1)))
 add('plain', join('prop_cola', [cup, st]), bone='prop')
 
+exec(compile(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'wardrobe.py'), encoding='utf8').read(), 'wardrobe.py', 'exec'))
+
 # ---------- кости: у каждой вершины одежды две ближайшие ----------
 BONES = ['chest', 'armR', 'foreR', 'handR', 'armL', 'foreL', 'handL']
 for m in PARTS.values():

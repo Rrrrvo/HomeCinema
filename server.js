@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createMedia } from './media.js';
+import { CHANNELS, findChannel, latestTrailers } from './trailers.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -42,6 +43,7 @@ const MIME = {
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.webp': 'image/webp',
+  '.png': 'image/png',
   '.bin': 'application/octet-stream',
 };
 const gzCache = new Map();
@@ -75,6 +77,7 @@ function resolveFile(urlPath) {
 const media = createMedia({
   root: ROOT,
   onState: (m) => send(getHost(), { t: 'media', media: m }),
+  onQueue: (queue) => send(getHost(), { t: 'queue', queue }),
   onSubs: (m) => send(getHost(), { t: 'subs', ...m }),
 });
 
@@ -132,11 +135,13 @@ let source = null; // что сейчас на экране, сообщает в
 const rights = new Map();
 let newcomersCan = true;
 let noise = false; // разрешил ли ведущий зрителям хлопать, свистеть и кидать попкорн
+let voice = false; // …и говорить голосом
+let scene = 0; // какой зал выбрал ведущий (номер из halls.js)
 
-const pub = ({ id, name, color, look, seat, yaw, pitch, host, can }) => ({ id, name, color, look, seat, yaw, pitch, host, can });
+const pub = ({ id, name, color, look, seat, yaw, pitch, host, can, talking }) => ({ id, name, color, look, seat, yaw, pitch, host, can, talking });
 
 // Внешность — это номера вариантов из people.js. Пропускаем только знакомые поля и небольшие целые числа.
-const LOOK = ['skin', 'hair', 'hairColor', 'hat', 'hatColor', 'glasses', 'beard', 'top', 'color', 'held'];
+const LOOK = ['skin', 'hair', 'hairColor', 'hat', 'hatColor', 'glasses', 'beard', 'top', 'color', 'held', 'stickers'];
 const cleanLook = (l) => Object.fromEntries(LOOK.filter((k) => Number.isInteger(l?.[k]) && l[k] >= 0 && l[k] < 32).map((k) => [k, l[k]]));
 const cleanColor = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c : '#e0a458');
 
@@ -191,16 +196,18 @@ wss.on('connection', (ws) => {
         color: cleanColor(m.color),
         look: cleanLook(m.look),
         noisy: {},
+        talking: false,
         seat: wanted ? m.seat : seatOrder.find((s) => !seatTaken(s)),
         yaw: 0, pitch: 0,
       };
       users.set(me.id, me);
       send(me, {
-        t: 'welcome', id: me.id, host, ice: ICE, source, noise,
+        t: 'welcome', id: me.id, host, ice: ICE, source, noise, voice, scene, stage: stageView(), trailer: trailerView(),
         users: [...users.values()].map(pub),
-        ...(host ? { roomKey: ROOM_KEY, tunnel: tunnelState, ffmpeg: media.available, media: media.current(), direct: OPEN_PORT ? { ip: publicIp, port: PORT } : null } : {}),
+        ...(host ? { roomKey: ROOM_KEY, tunnel: tunnelState, ffmpeg: media.available, trailerChannels: CHANNELS, media: media.current(), queue: media.queue(), direct: OPEN_PORT ? { ip: publicIp, port: PORT } : null } : {}),
       });
       broadcast({ t: 'join', user: pub(me) }, me.id);
+      if (stage?.kind === 'check') showStage();
       console.log(`+ ${me.name}${host ? ' (ведущий)' : ''}, в зале: ${users.size}`);
       return;
     }
@@ -243,9 +250,35 @@ wss.on('connection', (ws) => {
         const now = Date.now();
         if (!pause || !(me.host || noise) || now - (me.noisy[m.kind] || 0) < pause) break;
         me.noisy[m.kind] = now;
-        broadcast({ t: 'fx', id: me.id, kind: m.kind, seed: crypto.randomInt(2 ** 31) });
+        const to = m.kind === 'popcorn' && m.to !== me.id && users.has(m.to) ? m.to : undefined; // попкорн можно кинуть и в соседа
+        broadcast({ t: 'fx', id: me.id, kind: m.kind, to, seed: crypto.randomInt(2 ** 31) });
         break;
       }
+      case 'voice': // ведущий разрешает голосовой чат
+        if (!me.host || voice === (m.on === true)) break;
+        voice = m.on === true;
+        for (const u of users.values()) u.talking = false;
+        broadcast({ t: 'voice', on: voice });
+        break;
+      case 'talk': // кто сейчас говорит; сам голос идёт напрямую через ведущего
+        if (m.on === true && !voice) break;
+        if (me.talking === (m.on === true)) break;
+        me.talking = m.on === true;
+        broadcast({ t: 'talk', id: me.id, on: me.talking });
+        break;
+      case 'scene':
+        if (!me.host || !Number.isInteger(m.scene) || m.scene < 0 || m.scene > 15 || m.scene === scene) break;
+        scene = m.scene;
+        broadcast({ t: 'scene', scene });
+        break;
+      case 'stage':
+        if (me.host) hostStage(m);
+        break;
+      case 'imready':
+        if (stage?.kind !== 'check') break;
+        stage.ready.add(me.id);
+        checkReady();
+        break;
       case 'signal': { // переговоры WebRTC: только между ведущим и зрителем
         const to = users.get(m.to);
         if (to && to.host !== me.host) send(to, { t: 'signal', from: me.id, session: m.session, data: m.data });
@@ -281,14 +314,34 @@ wss.on('connection', (ws) => {
             time: num(m.source.time, 0, 1e6),
             duration: num(m.source.duration, 0, 1e6),
           };
+          if (source && trailer) setTrailer(null);
           broadcast({ t: 'source', source }, me.id);
         }
         break;
+      case 'trailerList':
+        if (me.host) latestTrailers(m.channels).catch(() => []).then((list) => send(me, { t: 'trailerList', list }));
+        break;
+      case 'trailerChannel':
+        if (me.host) findChannel(text(m.q, 200)).then((found) => send(me, { t: 'trailerChannel', ...found }));
+        break;
+      case 'trailer': // что сейчас идёт перед фильмом; ведёт показ страница ведущего
+        if (!me.host) break;
+        if (m.off) setTrailer(null);
+        else if (/^[\w-]{11}$/.test(m.id)) {
+          setTrailer({ id: m.id, title: text(m.title, 100), n: num(m.n, 1, 99), of: num(m.of, 1, 99), time: num(m.time, 0, 3600), playing: true, wait: null, at: Date.now() });
+        } else if (trailer) setTrailer({ ...trailer, time: num(m.time, 0, 3600), playing: m.playing === true, wait: Number.isFinite(m.wait) ? num(m.wait, 0, 100) : null, at: Date.now() });
+        break;
       case 'mediaPick':
-        if (me.host && media.available) media.pick();
+        if (me.host && media.available) media.pick({ add: m.add === true });
         break;
       case 'mediaPrepare':
         if (me.host && media.available) media.prepare({ track: m.track, force: m.force === true });
+        break;
+      case 'mediaNext':
+        if (me.host) media.next();
+        break;
+      case 'mediaDrop':
+        if (me.host) media.drop(m.id);
         break;
       case 'mediaCancel':
         if (me.host) media.cancel();
@@ -312,13 +365,76 @@ function setCan(u, can) {
   broadcast({ t: 'can', id: u.id, can });
 }
 
+// ---------- перед фильмом и в перерыве ----------
+// Что происходит вместо фильма: «все готовы?», отсчёт или антракт. Время считает сервер,
+// чтобы цифры у всех совпадали, а команду начать получает ведущий.
+let stage = null; // {kind: 'check', ready} | {kind: 'count', until, why, title} | {kind: 'break', until}
+let stageTimer = null;
+const stageView = () => stage && {
+  kind: stage.kind, why: stage.why, title: stage.title,
+  ready: stage.ready && [...stage.ready].filter((id) => users.has(id)),
+  left: stage.until && Math.max(0, stage.until - Date.now()),
+};
+const showStage = (extra) => broadcast({ t: 'stage', stage: stageView(), ...extra });
+
+function setStage(next, extra) {
+  clearTimeout(stageTimer);
+  stage = next;
+  if (stage?.until) stageTimer = setTimeout(stageOver, stage.until - Date.now());
+  showStage(extra);
+}
+
+function stageOver() {
+  const { kind, why } = stage;
+  if (kind === 'break') { setStage({ kind: 'check', ready: new Set() }, { bell: true }); return; }
+  setStage(null);
+  send(getHost(), { t: 'go', why });
+}
+
+function startCount() {
+  if (trailer && trailer.wait !== 100) { // начинать ещё нечего: пусть трейлеры идут дальше
+    setStage(null);
+    broadcast({ t: 'soon' });
+  } else setStage({ kind: 'count', why: 'start', until: Date.now() + 3900 });
+}
+
+function checkReady() {
+  if (stage?.kind !== 'check') return;
+  if (users.size && [...users.keys()].every((id) => stage.ready.has(id))) startCount();
+  else showStage();
+}
+
+// ---------- трейлеры ----------
+let trailer = null; // {id, title, n, of, time, playing, wait, at}
+const trailerView = () => {
+  if (!trailer) return null;
+  const { at, ...t } = trailer;
+  return { ...t, time: t.time + (t.playing ? (Date.now() - at) / 1000 : 0) };
+};
+function setTrailer(next) {
+  if (!next && !trailer) return;
+  trailer = next;
+  for (const u of users.values()) if (!u.host) send(u, { t: 'trailer', trailer: trailerView() });
+}
+
+function hostStage({ kind, minutes, title }) {
+  if (kind === 'check') { setStage({ kind, ready: new Set([getHost().id]) }); checkReady(); }
+  if (kind === 'go') startCount();
+  if (kind === 'next') setStage({ kind: 'count', why: 'next', title: text(title, 200), until: Date.now() + 10000 });
+  if (kind === 'break') setStage({ kind, until: Date.now() + num(minutes, 1, 60) * 60000 });
+  if (kind === 'more' && stage?.kind === 'break') setStage({ ...stage, until: Math.min(stage.until + 5 * 60000, Date.now() + 3600000) });
+  if (kind === 'off' && stage) setStage(null);
+}
+
 function drop(u) {
   if (!users.delete(u.id)) return;
   broadcast({ t: 'leave', id: u.id });
   if (u.host) {
     source = null;
     broadcast({ t: 'source', source: null });
-  }
+    if (stage) setStage(null);
+    if (trailer) setTrailer(null);
+  } else checkReady();
   console.log(`- ${u.name}, в зале: ${users.size}`);
 }
 

@@ -20,12 +20,12 @@ export function seatPos(i) {
   return new THREE.Vector3((col - (COLS - 1) / 2) * SEAT_GAP, row * ROW_RISE, FIRST_ROW_Z + row * ROW_GAP);
 }
 
-export async function createHall(canvas, { onSeat, onLook, onProgress }) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+export async function createHall(canvas, { onSeat, onLook, onThrow, onSlow, onProgress, lite: startLite }) {
+  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: !startLite, powerPreference: 'high-performance' });
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#060304');
-  const camera = new THREE.PerspectiveCamera(48, 1, 0.05, 60);
+  const camera = new THREE.PerspectiveCamera(48, 1, 0.05, 160);
   camera.rotation.order = 'YXZ';
 
   const [hallModels, peopleModels] = await Promise.all(['hall', 'people'].map((n) => loadModels(`/models/${n}.bin`, onProgress)));
@@ -74,6 +74,16 @@ export async function createHall(canvas, { onSeat, onLook, onProgress }) {
     scene.add(light);
     return light;
   });
+  let mood = { low: 0.2, power: 1 };
+  async function setScene(i) {
+    const now = await interior.setScene(i);
+    mood = now.spec.people;
+    hemi.color.set(mood.sky);
+    hemi.groundColor.set(mood.ground);
+    for (const l of lamps) l.color.set(mood.lamp);
+    scene.background.set(now.spec.background || '#060304');
+    slow.reset();
+  }
   const glow = new THREE.PointLight('#ffffff', 0, 34, 1.3);
   glow.position.set(0, SCREEN.y, SCREEN.z + 2.5);
   scene.add(glow);
@@ -99,19 +109,65 @@ export async function createHall(canvas, { onSeat, onLook, onProgress }) {
       videoTexture = new THREE.VideoTexture(el);
       videoTexture.colorSpace = THREE.SRGBColorSpace;
     }
-    screenMat.map = videoTexture || idleTexture;
+    showOnScreen();
+  }
+  // Трейлер — это страница YouTube, в 3D её не нарисовать. Она лежит под залом, а экран становится прозрачным окном:
+  // так головы и попкорн остаются впереди картинки.
+  const holeMat = new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0, blending: THREE.NoBlending, toneMapped: false });
+  const PAGE = { w: 1280, h: 720 };
+  let page = null;
+  const toScreen = new THREE.Matrix4();
+  const fromPage = new THREE.Matrix4().set(1 / PAGE.w, 0, 0, -0.5, 0, -1 / PAGE.h, 0, 0.5, 0, 0, 1, 0, 0, 0, 0, 1);
+  const toWindow = new THREE.Matrix4();
+  function setPage(el) {
+    if (page === el) return;
+    page = el;
+    showOnScreen();
+  }
+  function placePage() {
+    camera.updateMatrixWorld();
+    screen.updateMatrixWorld();
+    const [w, h] = [innerWidth / 2, innerHeight / 2];
+    toWindow.set(w, 0, 0, w, 0, -h, 0, h, 0, 0, 0, 0, 0, 0, 0, 1);
+    toScreen.copy(toWindow).multiply(camera.projectionMatrix).multiply(camera.matrixWorldInverse).multiply(screen.matrixWorld).multiply(fromPage);
+    const e = toScreen.elements;
+    e[2] = e[6] = e[14] = 0; e[10] = 1; e[8] = e[9] = e[11] = 0;
+    page.style.transform = `matrix3d(${e.map((v) => v.toFixed(9)).join(',')})`;
+  }
+  function showOnScreen() {
+    screen.material = page && !card ? holeMat : screenMat;
+    screen.renderOrder = page && !card ? -1 : 0; // сначала окно, потом луч проектора поверх него
+    screenMat.map = card || videoTexture || idleTexture;
     screenMat.needsUpdate = true;
   }
 
+  // Надпись вместо фильма: «все готовы?», отсчёт, антракт.
+  let card = null;
+  function setCard(c) {
+    if (!c) {
+      if (!card) return;
+      card.dispose();
+      card = null;
+      return showOnScreen();
+    }
+    if (card) { drawCard(card.image, c); card.needsUpdate = true; return; }
+    const canvas = document.createElement('canvas');
+    canvas.width = 1600; canvas.height = 900;
+    drawCard(canvas, c);
+    card = new THREE.CanvasTexture(canvas);
+    card.colorSpace = THREE.SRGBColorSpace;
+    showOnScreen();
+  }
+
   function fitScreen() {
-    const vw = video?.videoWidth || 16;
-    const vh = video?.videoHeight || 9;
+    const vw = (!card && video?.videoWidth) || 16;
+    const vh = (!card && video?.videoHeight) || 9;
     const k = Math.min(SCREEN.w / vw, SCREEN.h / vh);
     screen.scale.set(vw * k, vh * k, 1);
   }
 
   function sampleGlow() {
-    if (video && video.readyState >= 2 && video.videoWidth) {
+    if (!card && video && video.readyState >= 2 && video.videoWidth) {
       try {
         probeCtx.drawImage(video, 0, 0, 8, 4);
         const d = probeCtx.getImageData(0, 0, 8, 4).data;
@@ -126,6 +182,14 @@ export async function createHall(canvas, { onSeat, onLook, onProgress }) {
         });
         return;
       } catch { /* кадр ещё не готов */ }
+    }
+    if (page && !card) { // цвета чужой страницы прочитать нельзя, поэтому зал мягко мерцает сам
+      const t = performance.now() / 1000;
+      zoneTarget.forEach((zone, i) => {
+        const v = 0.2 + 0.1 * Math.sin(t * 1.7 + i * 1.3) * Math.sin(t * 0.6 + i) + 0.05 * Math.sin(t * 5.1 + i * 2.1);
+        zone.setHSL(0.6 + 0.08 * Math.sin(t * 0.23 + i), 0.35, Math.max(0.05, v), THREE.SRGBColorSpace);
+      });
+      return;
     }
     for (const zone of zoneTarget) zone.set('#5a4030');
   }
@@ -155,9 +219,29 @@ export async function createHall(canvas, { onSeat, onLook, onProgress }) {
     const p = people.get(id);
     if (!p) return;
     scene.remove(p.group);
-    for (const s of [p.label, p.bubble]) { s?.material.map.dispose(); s?.material.dispose(); }
+    for (const s of [p.label, p.bubble, p.mark]) { s?.material.map.dispose(); s?.material.dispose(); }
     p.person.dispose();
     people.delete(id);
+  }
+
+  // Галочки над головами, пока ждём «все готовы».
+  function setMarks(ids) {
+    for (const p of people.values()) {
+      const on = !!ids?.includes(p.id);
+      if (on === !!p.mark) continue;
+      if (on) {
+        p.mark = textSprite('✓ готов', { size: 30, color: '#12240f', back: '#8fe08a' });
+        p.mark.scale.multiplyScalar(0.6);
+        p.mark.position.y = 2.02;
+        p.group.add(p.mark);
+        p.person.play('raise');
+      } else {
+        p.group.remove(p.mark);
+        p.mark.material.map.dispose();
+        p.mark.material.dispose();
+        p.mark = null;
+      }
+    }
   }
 
   function setMe(id) {
@@ -217,6 +301,7 @@ export async function createHall(canvas, { onSeat, onLook, onProgress }) {
       scene.add(fitting.person.root);
     }
     fitting.person.root.visible = true;
+    fitting.look = look;
     fitting.person.dress(look);
     if (mine) mine.label.visible = false;
   }
@@ -256,6 +341,28 @@ export async function createHall(canvas, { onSeat, onLook, onProgress }) {
     const seat = hit.instanceId;
     return [...people.values()].some((p) => p.seat === seat) ? null : seat;
   }
+  // В кого из зрителей показывает мышь: голова и грудь каждого — простые шары.
+  let throwable = false;
+  const ball = new THREE.Sphere();
+  function personUnder(e) {
+    if (!throwable || fitting || myId === null) return null;
+    const r = canvas.getBoundingClientRect();
+    pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(pointer, camera);
+    let best = null;
+    let near = Infinity;
+    for (const p of people.values()) {
+      if (p.id === myId) continue;
+      for (const [y, size] of [[1.43, 0.24], [0.98, 0.26]]) {
+        ball.center.copy(p.group.position);
+        ball.center.y += y;
+        ball.radius = size;
+        const d = ball.center.distanceTo(camera.position);
+        if (d < near && ray.ray.intersectsSphere(ball)) { near = d; best = p.id; }
+      }
+    }
+    return best;
+  }
   canvas.addEventListener('pointerdown', (e) => {
     drag = { x: e.clientX, y: e.clientY, moved: 0 };
     canvas.setPointerCapture(e.pointerId);
@@ -263,7 +370,9 @@ export async function createHall(canvas, { onSeat, onLook, onProgress }) {
   });
   canvas.addEventListener('pointermove', (e) => {
     if (!drag) {
-      canvas.classList.toggle('seat', !fitting && myId !== null && seatUnder(e) !== null);
+      const who = personUnder(e);
+      canvas.classList.toggle('throw', who !== null);
+      canvas.classList.toggle('seat', who === null && !fitting && myId !== null && seatUnder(e) !== null);
       return;
     }
     const dx = e.clientX - drag.x;
@@ -281,8 +390,10 @@ export async function createHall(canvas, { onSeat, onLook, onProgress }) {
   });
   const endDrag = (e) => {
     if (drag && drag.moved < 6 && e.type === 'pointerup' && myId !== null && !fitting) {
-      const seat = seatUnder(e);
-      if (seat !== null) onSeat(seat);
+      const who = personUnder(e);
+      const seat = who === null ? seatUnder(e) : null;
+      if (who !== null) onThrow(who);
+      else if (seat !== null) onSeat(seat);
     }
     drag = null;
     canvas.classList.remove('drag');
@@ -303,21 +414,48 @@ export async function createHall(canvas, { onSeat, onLook, onProgress }) {
     camera.fov = THREE.MathUtils.clamp(Math.max(48, THREE.MathUtils.radToDeg(wide)) * zoom, 18, 100);
     camera.updateProjectionMatrix();
   }
+  let lite = false; // простая графика для слабых компьютеров и телефонов
+  function setLite(v) {
+    if (lite === v) return;
+    lite = v;
+    interior.setLite(v);
+    makers.setLite(v);
+    for (const p of people.values()) p.person.dress(p.look);
+    if (fitting && !fitting.own) fitting.person.dress(fitting.look);
+    slow.reset();
+    resize();
+  }
+  // Если кадров стабильно мало, предлагаем простую графику.
+  const slow = {
+    n: 0, from: 0, bad: 0,
+    reset() { this.n = 0; this.from = performance.now() + 4000; this.bad = 0; },
+    tick(now) {
+      if (lite || document.hidden || now < this.from) { this.n = 0; return; }
+      if (!this.n++) { this.at = now; return; }
+      if (now - this.at < 2000) return;
+      const fps = (this.n * 1000) / (now - this.at);
+      this.n = 0;
+      if (now - this.at > 3500) return; // вкладку будили: замер негодный
+      this.bad = fps < 27 ? this.bad + 1 : 0;
+      if (this.bad === 3) onSlow(Math.round(fps));
+    },
+  };
   function resize() {
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(devicePixelRatio, lite ? 1 : 2));
     renderer.setSize(innerWidth, innerHeight, false);
     camera.aspect = innerWidth / innerHeight;
     applyFov();
   }
   addEventListener('resize', resize);
   resize();
+  if (startLite) setLite(true);
   // Вид из прохода, пока человек ещё не вошёл.
   camera.position.set(0, 4.2, 9.5);
   pitch = -0.02;
 
   // ----- шумные реакции -----
   const from = new THREE.Vector3();
-  function act(id, kind, seed = 0) {
+  function act(id, kind, seed = 0, to = null) {
     const p = people.get(id);
     if (!p) return null;
     const played = p.person.play(kind);
@@ -326,7 +464,13 @@ export async function createHall(canvas, { onSeat, onLook, onProgress }) {
     setTimeout(() => {
       if (people.get(id) !== p) return;
       from.copy(p.group.position).add(new THREE.Vector3(id === myId ? 0.3 : 0.2, id === myId ? 1.15 : 1.4, -0.35));
-      if (!paused) popcorn.toss(from, seed);
+      if (paused) return;
+      const target = people.get(to);
+      if (!target) { popcorn.toss(from, seed); return; }
+      const mine = to === myId;
+      const point = mine ? camera.position.clone() : target.group.position.clone().add(new THREE.Vector3(0, 1.5, -0.05));
+      popcorn.tossAt(from, seed, { point, head: mine ? null : target.person.head });
+      setTimeout(() => { if (people.get(to) === target) target.person.play('flinch'); }, 380 + from.distanceTo(point) * 45);
     }, wait);
     return played;
   }
@@ -336,6 +480,7 @@ export async function createHall(canvas, { onSeat, onLook, onProgress }) {
   let lastLook = 0;
   let last = performance.now();
   renderer.setAnimationLoop((now) => {
+    if (lite && now - last < 30) return; // простой графике хватает 30 кадров в секунду
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     if (lookChanged && myId !== null && now - lastLook > 250) {
@@ -344,12 +489,13 @@ export async function createHall(canvas, { onSeat, onLook, onProgress }) {
       onLook(yaw, pitch);
     }
     if (paused) return;
+    slow.tick(now);
     if (now - lastProbe > 90) { lastProbe = now; sampleGlow(); fitScreen(); }
 
     const ease = 1 - Math.exp(-dt * 7);
-    houseLight += ((fitting ? 1 : dimmed ? 0.05 : 1) - houseLight) * (1 - Math.exp(-dt * 1.6));
-    hemi.intensity = 0.2 + houseLight * 1.6;
-    for (const l of lamps) l.intensity = houseLight * 55;
+    houseLight += ((fitting ? 1 : dimmed ? 0.05 : page ? 0.22 : 1) - houseLight) * (1 - Math.exp(-dt * 1.6));
+    hemi.intensity = mood.low + houseLight * 1.6 * mood.power;
+    for (const l of lamps) l.intensity = houseLight * 55 * mood.power;
     glowTarget.setRGB(0, 0, 0);
     zoneTarget.forEach((zone, i) => {
       interior.zones[i].lerp(zone, ease);
@@ -357,7 +503,7 @@ export async function createHall(canvas, { onSeat, onLook, onProgress }) {
     });
     glow.color.copy(glowTarget).multiplyScalar(1 / 3);
     glow.intensity = 330;
-    interior.update(now, houseLight, !!videoTexture && dimmed);
+    interior.update(now, houseLight, (!!videoTexture && dimmed) || (!!page && !card), camera.position);
     popcorn.update(dt);
 
     camera.rotation.set(pitch, yaw, 0);
@@ -372,23 +518,32 @@ export async function createHall(canvas, { onSeat, onLook, onProgress }) {
       placeFittingCamera();
       camera.updateProjectionMatrix();
     }
+    if (page) placePage();
     renderer.render(scene, camera);
   });
 
   return {
-    addUser, removeUser, setMe, setSeat, setLook, say, setVideo, setSubtitle, act,
-    dress: (id, look) => people.get(id)?.person.dress(look),
+    addUser, removeUser, setMe, setSeat, setLook, say, setVideo, setSubtitle, act, setCard, setMarks, setLite, setScene, setPage,
+    setTalking: (id, on) => people.get(id)?.person.talk(on),
+    setThrowable: (v) => { throwable = v; },
+    dress(id, look) {
+      const p = people.get(id);
+      if (!p) return;
+      p.look = look;
+      p.person.dress(look);
+    },
     fit: (look, shift) => { startFitting(look); if (shift) fitting.shift = shift; },
     fitPlay: (kind) => fitting?.person.play(kind),
     endFit: stopFitting,
     // Где относительно меня сидит зритель: -1 слева, 1 справа, и насколько далеко.
-    whereIs(id) {
+    whereIs(id, listener = myId) {
       const a = people.get(id);
-      const b = people.get(myId);
+      const b = people.get(listener);
+      const turn = listener === myId ? yaw : b?.targetYaw;
       if (!a || !b || a === b) return { pan: 0, far: 0 };
       const d = seatPos(a.seat).sub(seatPos(b.seat));
       const far = d.length();
-      return { pan: THREE.MathUtils.clamp((d.x * Math.cos(yaw) - d.z * Math.sin(yaw)) / 4, -0.9, 0.9), far };
+      return { pan: THREE.MathUtils.clamp((d.x * Math.cos(turn) - d.z * Math.sin(turn)) / 4, -0.9, 0.9), far };
     },
     setDimmed: (v) => { dimmed = v; },
     setPaused: (v) => { paused = v; },
@@ -456,6 +611,33 @@ function drawSubtitle(canvas, text) {
       x.fillText(line, canvas.width / 2, y);
     });
     return;
+  }
+}
+
+function drawCard(canvas, { title = '', big = '', small = '' }) {
+  const x = canvas.getContext('2d');
+  const g = x.createRadialGradient(800, 430, 80, 800, 450, 950);
+  g.addColorStop(0, '#5b3140');
+  g.addColorStop(1, '#170b10');
+  x.fillStyle = g;
+  x.fillRect(0, 0, 1600, 900);
+  x.textAlign = 'center';
+  const line = (text, y, sizes, family, color, weight = 600) => {
+    for (const size of sizes) {
+      x.font = `${weight} ${size}px ${family}`;
+      if (x.measureText(text).width < 1420) break;
+    }
+    x.fillStyle = color;
+    x.fillText(text, 800, y);
+  };
+  const sans = '"Segoe UI", sans-serif';
+  if (big) {
+    line(title, 230, [76, 60, 46, 36], 'Georgia, serif', '#f3e8da');
+    line(big, 590, [330, 260], sans, '#f0c37a');
+    line(small, 770, [44, 36, 28], sans, '#d9bd98', 400);
+  } else {
+    line(title, 440, [110, 84, 64, 48], 'Georgia, serif', '#f3e8da');
+    line(small, 560, [46, 38, 30], sans, '#d9bd98', 400);
   }
 }
 

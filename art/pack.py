@@ -41,19 +41,23 @@ if os.path.exists(f'{SRC}/avatar.pkl'):
         b.mesh(n, m, **e)
     b.save('people.bin', rig=D['rig'], bones=D['bones'])
 # ---------- зал ----------
-H = pickle.load(open(f'{SRC}/hall.pkl', 'rb')); b = Bin(); scale = {}
-for g in ('room', 'seat'):
-    for n, m in H[g].items(): b.mesh(f'{g}:{n}', m)
 def blur(a):   # остатки зерна
     p = np.pad(a, ((1, 1), (1, 1), (0, 0)), 'edge'); return (p[1:-1, 1:-1] * 4 + p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:]) / 8
-for t in ('room', 'seats'):
-    for w in ('screen', 'house'):
-        p = f'{SRC}/light_{t}_{w}_clean.npy'
-        if not os.path.exists(p): continue
-        a = np.load(p).astype(np.float32); s = np.array([max(np.percentile(a[..., i], 99.9), 1e-4) for i in range(3)])
-        scale[f'{t}_{w}'] = [round(float(x), 5) for x in s]
-        webp(f'{t}_{w}.webp', np.round(np.clip(blur(a) / s, 0, 1)[::-1] ** (1 / 3) * 255), 86)
-b.save('hall.bin', lamps=[[round(float(c), 3) for c in l] for l in H['lamps']], tiles=H['tiles'], light=scale)
+def hall(src, name, prefix='', q=86):
+    H = pickle.load(open(f'{src}/hall.pkl', 'rb')); b = Bin(); scale = {}
+    for g in ('room', 'seat', 'far'):
+        for n, m in H.get(g, {}).items(): b.mesh(f'{g}:{n}', m)
+    for t in ('room', 'seats'):
+        for w in ('screen', 'house'):
+            p = f'{src}/light_{t}_{w}_clean.npy'
+            if not os.path.exists(p): continue
+            a = np.load(p).astype(np.float32); s = np.array([max(np.percentile(a[..., i], 99.9), 1e-4) for i in range(3)])
+            scale[f'{t}_{w}'] = [round(float(x), 5) for x in s]
+            webp(f'{prefix}{t}_{w}.webp', np.round(np.clip(blur(a) / s, 0, 1)[::-1] ** (1 / 3) * 255), q)
+    b.save(name, lamps=[[round(float(c), 3) for c in l] for l in H['lamps']], tiles=H['tiles'], light=scale)
+hall(SRC, 'hall.bin')
+for h in ('open', 'space', 'home'):
+    if os.path.exists(f'{SRC}/{h}/light_seats_house_clean.npy'): hall(f'{SRC}/{h}', f'{h}.bin', f'{h}_', 80)
 
 # ---------- рисунки поверхностей, бесшовные ----------
 rng = np.random.default_rng(7)
@@ -87,6 +91,13 @@ wob = noise(n, 5, 21) * .5 + noise(n, 9, 22) * .2; gx = x + .045 * np.sin(2 * np
 ring = .5 + .5 * np.sin(2 * np.pi * (gx * 9 + wob * 1.6 * np.sin(2 * np.pi * x) ** 2)); fib = noise(n, 256, 23)[:1].repeat(n, 0) * .5 + .5 * noise(n, 128, 24)[:1].repeat(n, 0)
 t = np.clip(.45 * ring + .4 * fib + .15 * noise(n, 40, 25), 0, 1)[..., None]
 webp('wood.webp', np.clip(hexc('#4c2614') * (1 - t) + hexc('#93552b') * t, 0, 255), 74)
+# трава и обшивка станции
+n = 256; y, x = np.mgrid[0:n, 0:n] / n
+g = .55 * rng.random((n, n)) + .45 * noise(n, 64, 31); g = (g + np.roll(g, 1, 0) + np.roll(g, 2, 0) + np.roll(g, 3, 0)) / 4; t = np.clip(g * 1.5 - .25 + .5 * (noise(n, 6, 32) - .5), 0, 1)[..., None]
+webp('grass.webp', hexc('#1d3516') * (1 - t) + hexc('#6d9446') * t, 72)
+line = lambda q, k, w: np.abs(((q * k + .5) % 1) - .5) < w * k
+p = .8 + .1 * noise(n, 24, 41) + .06 * rng.random((n, n)); p = np.where(line(x, 2, .008) | line(y, 1, .008) | (line(x, 4, .004) & (y > .5)), .42, p); p = np.where((np.hypot((x * 4 % 1) - .12, (y * 4 % 1) - .12) < .035), .5, p)
+webp('plate.webp', np.repeat(p[..., None], 3, 2) * 255, 74)
 import gzip
 for f in sorted(os.listdir(DST)):
     raw = open(os.path.join(DST, f), 'rb').read(); print(f'{f:22} {len(raw) / 1024:7.0f} КБ, сжатый {len(gzip.compress(raw)) / 1024:7.0f} КБ')
