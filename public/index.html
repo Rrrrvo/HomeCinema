@@ -20,7 +20,7 @@
       integrity: Object.fromEntries(Object.entries(files).map(([f, hash]) => [base + f, hash])),
     });
     document.head.append(map);
-    for (const href of ['/app.js', '/hall.js', '/steady.js', ...Object.keys(files).map((f) => base + f)]) {
+    for (const href of ['/app.js', '/hall.js', '/steady.js', '/models.js', '/people.js', '/interior.js', '/popcorn.js', '/sound.js', ...Object.keys(files).map((f) => base + f)]) {
       const link = document.createElement('link');
       link.rel = 'modulepreload';
       link.href = href;
@@ -28,6 +28,7 @@
       if (href.startsWith(base) && hash) link.integrity = hash;
       document.head.append(link);
     }
+    window.cinemaModelBytes = /*MODELS*/0;
     window.cinemaLoadFailed = () => {
       if (!local) location.replace(`/?local=1${location.hash}`);
       else document.getElementById('joinBtn').textContent = 'Не загрузилось, обновите страницу';
@@ -45,11 +46,11 @@
     <h1>Домашний кинотеатр</h1>
     <p id="joinHint">Как вас подписать в зале?</p>
     <label>Имя <input id="name" maxlength="24" autocomplete="off" required></label>
-    <fieldset>
-      <legend>Цвет кофты</legend>
-      <div id="colors"></div>
-    </fieldset>
-    <button class="primary" id="joinBtn" disabled>Загружаю зал…</button>
+    <div id="wardrobe"></div>
+    <div class="row" id="joinRow">
+      <button type="button" id="randomLook" hidden>Случайный вид</button>
+      <button class="primary" id="joinBtn" disabled>Загружаю зал…</button>
+    </div>
   </form>
 
   <aside id="hostPanel" class="ui panel" hidden>
@@ -101,6 +102,7 @@
       <ul id="viewers"></ul>
       <p id="noViewers" class="muted">Пока никого</p>
       <label class="check"><input id="newcomers" type="checkbox" checked> Новым зрителям сразу разрешать паузу</label>
+      <label class="check"><input id="noise" type="checkbox"> Шумные реакции зрителям: хлопки, свист, крики и попкорн в экран</label>
     </section>
   </aside>
 
@@ -123,8 +125,10 @@
     </div>
     <div id="tools">
       <span id="reactions"></span>
+      <span id="fx" hidden></span>
       <label class="inline" id="subsWrap" title="Субтитры" hidden><span data-icon="subs"></span><select id="subs" aria-label="Субтитры"></select></label>
       <label class="inline" id="volumeWrap" title="Громкость"><span data-icon="volume"></span><input id="volume" aria-label="Громкость" type="range" min="0" max="100" value="80"></label>
+      <button id="dress" class="icon"></button>
       <button id="flat" class="icon"></button>
       <button id="full" class="icon"></button>
       <button id="hostToggle" class="icon" hidden></button>

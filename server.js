@@ -41,6 +41,8 @@ const MIME = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
+  '.webp': 'image/webp',
+  '.bin': 'application/octet-stream',
 };
 const gzCache = new Map();
 
@@ -48,11 +50,14 @@ const gzCache = new Map();
 const threeInfo = JSON.stringify({
   version: JSON.parse(fs.readFileSync(path.join(THREE_DIR, 'package.json'), 'utf8')).version,
   files: Object.fromEntries(
-    ['build/three.module.js', 'build/three.core.js', 'examples/jsm/geometries/RoundedBoxGeometry.js'].map((f) => [
+    ['build/three.module.js', 'build/three.core.js'].map((f) => [
       f, `sha384-${crypto.createHash('sha384').update(fs.readFileSync(path.join(THREE_DIR, f))).digest('base64')}`,
     ]),
   ),
 });
+
+// Сколько весят модели зала: страница показывает, сколько процентов уже загружено.
+const modelBytes = ['hall.bin', 'people.bin'].reduce((n, f) => n + fs.statSync(path.join(PUBLIC, 'models', f)).size, 0);
 
 function resolveFile(urlPath) {
   let base = PUBLIC;
@@ -89,7 +94,7 @@ const server = http.createServer((req, res) => {
   let body = gzCache.get(stamp);
   if (!body) {
     let raw = fs.readFileSync(file);
-    if (path.basename(file) === 'index.html') raw = raw.toString('utf8').replace('/*THREE*/null', () => threeInfo);
+    if (path.basename(file) === 'index.html') raw = raw.toString('utf8').replace('/*THREE*/null', () => threeInfo).replace('/*MODELS*/0', modelBytes);
     body = zlib.gzipSync(raw);
     gzCache.set(stamp, body);
   }
@@ -126,8 +131,17 @@ let source = null; // что сейчас на экране, сообщает в
 // меняется, когда он переподключается. Метку никому не пересылаем.
 const rights = new Map();
 let newcomersCan = true;
+let noise = false; // разрешил ли ведущий зрителям хлопать, свистеть и кидать попкорн
 
-const pub = ({ id, name, color, seat, yaw, pitch, host, can }) => ({ id, name, color, seat, yaw, pitch, host, can });
+const pub = ({ id, name, color, look, seat, yaw, pitch, host, can }) => ({ id, name, color, look, seat, yaw, pitch, host, can });
+
+// Внешность — это номера вариантов из people.js. Пропускаем только знакомые поля и небольшие целые числа.
+const LOOK = ['skin', 'hair', 'hairColor', 'hat', 'hatColor', 'glasses', 'beard', 'top', 'color', 'held'];
+const cleanLook = (l) => Object.fromEntries(LOOK.filter((k) => Number.isInteger(l?.[k]) && l[k] >= 0 && l[k] < 32).map((k) => [k, l[k]]));
+const cleanColor = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c : '#e0a458');
+
+// Как часто один зритель может шуметь, мс.
+const NOISE = { clap: 700, whistle: 1200, hoot: 1600, popcorn: 600 };
 const send = (u, msg) => { if (u?.ws.readyState === 1) u.ws.send(JSON.stringify(msg)); };
 const broadcast = (msg, exceptId) => { for (const u of users.values()) if (u.id !== exceptId) send(u, msg); };
 const getHost = () => [...users.values()].find((u) => u.host);
@@ -174,13 +188,15 @@ wss.on('connection', (ws) => {
         id: nextId++, ws, host, cid,
         can: host || (rights.get(cid) ?? newcomersCan),
         name: text(m.name, 24) || (host ? 'Ведущий' : 'Гость'),
-        color: /^#[0-9a-f]{6}$/i.test(m.color) ? m.color : '#e0a458',
+        color: cleanColor(m.color),
+        look: cleanLook(m.look),
+        noisy: {},
         seat: wanted ? m.seat : seatOrder.find((s) => !seatTaken(s)),
         yaw: 0, pitch: 0,
       };
       users.set(me.id, me);
       send(me, {
-        t: 'welcome', id: me.id, host, ice: ICE, source,
+        t: 'welcome', id: me.id, host, ice: ICE, source, noise,
         users: [...users.values()].map(pub),
         ...(host ? { roomKey: ROOM_KEY, tunnel: tunnelState, ffmpeg: media.available, media: media.current(), direct: OPEN_PORT ? { ip: publicIp, port: PORT } : null } : {}),
       });
@@ -210,6 +226,24 @@ wss.on('connection', (ws) => {
       case 'react': {
         const emoji = text(m.emoji, 8);
         if (emoji) broadcast({ t: 'react', id: me.id, emoji });
+        break;
+      }
+      case 'dress': // переоделся
+        me.look = cleanLook(m.look);
+        me.color = cleanColor(m.color);
+        broadcast({ t: 'dress', id: me.id, look: me.look, color: me.color });
+        break;
+      case 'noise': // ведущий включает шумные реакции зрителям
+        if (!me.host || noise === (m.on === true)) break;
+        noise = m.on === true;
+        broadcast({ t: 'noise', on: noise });
+        break;
+      case 'fx': {
+        const pause = Object.hasOwn(NOISE, m.kind) && NOISE[m.kind];
+        const now = Date.now();
+        if (!pause || !(me.host || noise) || now - (me.noisy[m.kind] || 0) < pause) break;
+        me.noisy[m.kind] = now;
+        broadcast({ t: 'fx', id: me.id, kind: m.kind, seed: crypto.randomInt(2 ** 31) });
         break;
       }
       case 'signal': { // переговоры WebRTC: только между ведущим и зрителем

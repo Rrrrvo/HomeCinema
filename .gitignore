@@ -6,3 +6,5 @@ ffmpeg/
 cloudflared/
 dist/
 build/temp/
+art/out/
+__pycache__/

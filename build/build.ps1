@@ -11,7 +11,7 @@ $node = (Get-Command node).Source
 $files = @(
   @{ From = $node; To = 'node.exe' }
   foreach ($f in 'server.js', 'media.js', 'subs.js', 'package.json', 'config.example.json', 'ПРОЧТИ.md') { @{ From = "$root\$f"; To = $f } }
-  foreach ($d in 'public', 'assets', 'ffmpeg', 'cloudflared', 'node_modules\ws', 'node_modules\three\build', 'node_modules\three\examples\jsm\geometries') {
+  foreach ($d in 'public', 'assets', 'ffmpeg', 'cloudflared', 'node_modules\ws', 'node_modules\three\build') {
     Get-ChildItem -Recurse -File "$root\$d" | ForEach-Object { @{ From = $_.FullName; To = $_.FullName.Substring($root.Length + 1) } }
   }
   foreach ($f in 'package.json', 'LICENSE') { @{ From = "$root\node_modules\three\$f"; To = "node_modules\three\$f" } }

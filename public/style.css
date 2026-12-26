@@ -25,6 +25,15 @@ body.flat #hall { visibility: hidden; }
 #floaters { pointer-events: none; overflow: hidden; }
 .floater { position: absolute; bottom: calc(var(--bar, 120px) + 45px); font-size: 44px; animation: rise 3.2s ease-out forwards; text-align: center; }
 .floater small { display: block; font-size: 12px; color: var(--ink); text-shadow: 0 1px 3px #000; }
+.corn {
+  position: absolute; left: 0; top: 0; width: 26px; height: 24px; opacity: 0; animation: fly 2.6s linear forwards;
+  background: radial-gradient(circle at 30% 35%, #fffdf2 0 28%, transparent 30%), radial-gradient(circle at 68% 32%, #fff3cf 0 27%, transparent 29%), radial-gradient(circle at 50% 68%, #fbe6ad 0 32%, transparent 34%);
+}
+@keyframes fly {
+  0% { transform: translate(80vw, 110vh) scale(3) rotate(0); opacity: 1; animation-timing-function: cubic-bezier(.2, .7, .5, 1); }
+  32% { transform: translate(var(--x), var(--y)) scale(1) rotate(var(--turn)); opacity: 1; animation-timing-function: cubic-bezier(.6, 0, 1, .6); }
+  80%, 100% { transform: translate(var(--x), 112vh) scale(1) rotate(calc(var(--turn) * 1.6)); opacity: 1; }
+}
 @keyframes rise { 0% { transform: translateY(30px) scale(.6); opacity: 0; } 15% { opacity: 1; transform: none; } 100% { transform: translateY(-46vh); opacity: 0; } }
 
 button, input, select {
@@ -49,23 +58,31 @@ svg text { font: 700 7.5px "Segoe UI", sans-serif; fill: currentColor; stroke: n
 .check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .check input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--amber); }
 .row { display: flex; gap: 8px; }
-.row > * { flex: 1; }
+.row > * { flex: 1 1 auto; }
+.panel .row > button { padding-inline: 8px; }
 .inline { display: flex; align-items: center; gap: 8px; }
 
 body.lobby .ui { display: none !important; }
 #join {
-  position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  width: min(380px, calc(100vw - 32px)); padding: 28px; display: grid; gap: 16px;
-  background: #1b0f12; border: 1px solid var(--line); border-radius: 12px;
+  position: fixed; right: max(16px, 5vw); top: 50%; transform: translateY(-50%);
+  width: min(400px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; padding: 24px; display: grid; gap: 14px;
+  background: rgba(27, 15, 18, .94); border: 1px solid var(--line); border-radius: 12px;
 }
-body:not(.lobby) #join { display: none; }
+body:not(.lobby):not(.dressing) #join { display: none; }
+body.dressing .ui, body.dressing #join > label { display: none !important; }
+#joinRow { position: sticky; bottom: -24px; margin: 0 -24px -24px; padding: 12px 24px 24px; background: #1b0f12; }
+#wardrobe { display: grid; gap: 9px; }
+.field { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; }
+.field > span { color: var(--muted); }
+.stepper { display: flex; align-items: center; width: 210px; border: 1px solid var(--line); border-radius: 7px; }
+.stepper button { border: 0; background: none; width: 36px; height: 32px; padding: 0 0 3px; font-size: 22px; line-height: 1; }
+.stepper button:hover { background: rgba(255, 235, 210, .17); }
+.stepper output { flex: 1; text-align: center; white-space: nowrap; }
+.swatches { display: flex; justify-content: space-between; width: 210px; }
+.swatches button { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .15); }
+.swatches button[aria-pressed=true] { outline: 2px solid var(--ink); outline-offset: 2px; }
 #join h1 { font: 600 28px/1.15 Georgia, "Times New Roman", serif; }
 #join label { display: grid; gap: 5px; }
-#join fieldset { border: 0; margin: 0; padding: 0; }
-#join legend { padding: 0 0 6px; }
-#colors { display: flex; gap: 8px; }
-#colors button { width: 34px; height: 34px; padding: 0; border-radius: 50%; border: 2px solid transparent; }
-#colors button[aria-pressed=true] { outline: 2px solid var(--ink); outline-offset: 2px; }
 
 .panel {
   position: fixed; top: 16px; right: 16px; width: min(350px, calc(100vw - 32px));
@@ -120,8 +137,11 @@ progress { width: 100%; accent-color: var(--amber); }
 }
 #subText:empty, body:not(.flat) #subText { display: none; }
 body.flat:not(.idle) #subText { bottom: calc(var(--bar, 120px) + 4px); }
-#reactions button { font-size: 19px; padding: 3px 7px; border-color: transparent; background: none; }
-#reactions button:hover { background: rgba(255, 235, 210, .17); }
+#fx { display: inline-flex; align-items: center; gap: 2px; padding: 1px 3px; border: 1px solid var(--line); border-radius: 9px; }
+#fx .icon { width: 32px; height: 32px; }
+#fx .icon svg { width: 18px; height: 18px; }
+#reactions button, #fx button { font-size: 19px; padding: 3px 7px; border-color: transparent; background: none; }
+#reactions button:hover, #fx button:hover { background: rgba(255, 235, 210, .17); }
 
 #notice {
   position: fixed; top: 16px; left: 50%; transform: translateX(-50%); max-width: min(480px, calc(100vw - 32px));
@@ -133,6 +153,11 @@ body.flat .ui { transition: opacity .4s; }
 body.flat.idle .ui { opacity: 0; pointer-events: none; }
 body.flat.idle { cursor: none; }
 
+@media (max-width: 759px) {
+  #join { right: 8px; left: 8px; top: auto; bottom: 8px; transform: none; width: auto; max-height: 56vh; padding: 16px; gap: 10px; }
+  #join h1 { font-size: 21px; }
+  #joinRow { bottom: -16px; margin: 0 -16px -16px; padding: 10px 16px 16px; }
+}
 @media (max-width: 720px) {
   .panel { max-height: 55vh; }
   #volumeWrap { margin-left: 0; }

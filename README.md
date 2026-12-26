@@ -12,6 +12,10 @@
 2. Для MKV и субтитров положите `ffmpeg.exe` и `ffprobe.exe` в папку `ffmpeg`, а `cloudflared.exe` в папку `cloudflared`. В репозиторий они не входят.
 3. Запустите `start.bat`. Файл exe собирает `build\build.bat`.
 
+## 3D-модели
+
+Зал и персонажи построены скриптами из папки `art` в Blender 5.3, там же заранее просчитывается свет. Готовые файлы лежат в `public/models`. Чтобы изменить модели, поправьте скрипт и запустите `art/build.sh`.
+
 ## Чужие программы в составе exe
 
 - [FFmpeg](https://ffmpeg.org), сборка essentials 9.1 от [gyan.dev](https://github.com/GyanD/codexffmpeg), лицензия GPLv3. Исходный код: <https://github.com/FFmpeg/FFmpeg>.

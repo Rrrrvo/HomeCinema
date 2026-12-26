@@ -1,14 +1,15 @@
 import { createHall } from './hall.js';
 import { createSteady } from './steady.js';
+import { createSound } from './sound.js';
+import { OPTIONS, SKINS, HAIR_COLORS, COLORS, cleanLook, randomLook } from './people.js';
 
 const $ = (id) => document.getElementById(id);
 const hash = new URLSearchParams(location.hash.slice(1));
 const key = hash.get('host') || hash.get('k');
-const COLORS = ['#d9574a', '#e0a458', '#5f9e6e', '#4b83b8', '#8b6bb5', '#d8cfc0'];
 
 let ws = null;
 let me = null;          // {id, host}
-let profile = null;     // {name, color}
+let profile = null;     // {name, color, look}
 let ice = [];
 let roomKey = null;
 let source = null;      // что на экране (одинаково у всех)
@@ -19,10 +20,16 @@ const users = new Map();
 // Метка этой страницы: по ней зал узнаёт зрителя после переподключения.
 const cid = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
 
-const hall = createHall($('hall'), {
+let loaded = 0;
+const hall = await createHall($('hall'), {
+  onProgress: (bytes) => {
+    loaded += bytes;
+    $('joinBtn').textContent = `Загружаю зал… ${Math.min(99, Math.round((loaded / window.cinemaModelBytes) * 100))}%`;
+  },
   onSeat: (seat) => send({ t: 'seat', seat }),
   onLook: (yaw, pitch) => send({ t: 'look', yaw: +yaw.toFixed(2), pitch: +pitch.toFixed(2) }),
-});
+}).catch((e) => { window.cinemaLoadFailed(); throw e; });
+const sound = createSound();
 
 // ---------- иконки ----------
 const ICONS = {
@@ -36,6 +43,9 @@ const ICONS = {
   seats: '<path d="M5 12V6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5V12"/><path d="M3 11.5a1.8 1.8 0 0 1 3.6 0V15h10.8v-3.5a1.8 1.8 0 0 1 3.6 0V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM6 19v2M18 19v2"/>',
   full: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',
   small: '<path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/>',
+  dress: '<path d="M8.5 3.5 3 6.5l1.8 4.2L7 9.8V20h10V9.8l2.2.9L21 6.5l-5.5-3a3.6 3.6 0 0 1-7 0z"/>',
+  loud: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 21h4"/>',
+  hush: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 21h4M4 3.5l16 17"/>',
   panel: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/>',
 };
 const drawIcon = (el, icon) => { el.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[icon]}</svg>`; };
@@ -53,6 +63,7 @@ setIcon('toggle', 'pause', 'Пауза (пробел)');
 setIcon('fwd', 'fwd', 'Вперёд на 10 секунд (→)');
 setIcon('flat', 'screen', 'Только экран (F)');
 setIcon('full', 'full', 'На весь монитор');
+setIcon('dress', 'dress', 'Внешность');
 setIcon('hostToggle', 'panel', 'Панель ведущего');
 addEventListener('fullscreenchange', () => {
   if (document.fullscreenElement) setIcon('full', 'small', 'Выйти из полного экрана (Esc)');
@@ -64,20 +75,93 @@ new ResizeObserver(() => document.documentElement.style.setProperty('--bar', `${
 
 // ---------- вход ----------
 const stored = JSON.parse(localStorage.getItem('cinema') || '{}');
-let color = COLORS.includes(stored.color) ? stored.color : COLORS[hash.get('host') ? 1 : 3];
+let look = cleanLook(stored.look || { ...randomLook(), hat: 0, held: 0 });
 $('name').value = stored.name || '';
-for (const c of COLORS) {
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.style.background = c;
-  b.setAttribute('aria-label', `Цвет ${COLORS.indexOf(c) + 1}`);
-  b.setAttribute('aria-pressed', c === color);
-  b.onclick = () => {
-    color = c;
-    for (const x of $('colors').children) x.setAttribute('aria-pressed', x === b);
+const saveProfile = () => localStorage.setItem('cinema', JSON.stringify(profile));
+
+// ---------- внешность ----------
+const FIELDS = [
+  ['skin', 'Кожа', SKINS], ['hair', 'Причёска'], ['hairColor', 'Цвет волос', HAIR_COLORS], ['beard', 'Борода'], ['glasses', 'Очки'],
+  ['hat', 'Головной убор'], ['hatColor', 'Цвет убора', COLORS], ['top', 'Одежда'], ['color', 'Цвет одежды', COLORS], ['held', 'С собой'],
+];
+const fields = FIELDS.map(([name, label, colors]) => {
+  const row = document.createElement('div');
+  const title = document.createElement('span');
+  row.className = 'field';
+  row.setAttribute('role', 'group');
+  row.setAttribute('aria-label', label);
+  title.textContent = label;
+  row.append(title);
+  const button = (text, act) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('aria-label', text);
+    b.onclick = act;
+    return b;
   };
-  $('colors').append(b);
+  const box = document.createElement('div');
+  row.append(box);
+  $('wardrobe').append(row);
+  if (colors) {
+    box.className = 'swatches';
+    const all = colors.map((c, i) => {
+      const b = button(`${label}, вариант ${i + 1}`, () => wear({ [name]: i }));
+      b.style.background = c;
+      return b;
+    });
+    box.append(...all);
+    return () => {
+      all.forEach((b, i) => b.setAttribute('aria-pressed', i === look[name]));
+      if (name === 'hatColor') row.hidden = ![1, 2, 3].includes(look.hat); // у короны и ушек цвет свой
+    };
+  }
+  box.className = 'stepper';
+  const value = document.createElement('output');
+  const step = (d) => () => wear({ [name]: (look[name] + d + OPTIONS[name].length) % OPTIONS[name].length });
+  const [prev, next] = [button(`${label}: предыдущий`, step(-1)), button(`${label}: следующий`, step(1))];
+  prev.textContent = '‹';
+  next.textContent = '›';
+  box.append(prev, value, next);
+  return () => { value.textContent = OPTIONS[name][look[name]]; };
+});
+
+function wear(change) {
+  look = { ...look, ...change };
+  for (const show of fields) show();
+  hall.fit(look, fitShift());
 }
+// Насколько сдвинуть картинку, чтобы персонаж был посередине свободного места.
+function fitShift() {
+  const r = $('join').getBoundingClientRect();
+  return innerWidth < 760 ? [0, (innerHeight - r.top) / 2] : [(innerWidth - r.left) / 2, 0];
+}
+new ResizeObserver(() => { if (document.body.matches('.lobby, .dressing')) hall.fit(look, fitShift()); }).observe($('join'));
+addEventListener('resize', () => { if (document.body.matches('.lobby, .dressing')) hall.fit(look, fitShift()); });
+$('randomLook').hidden = false;
+$('randomLook').onclick = () => wear(randomLook());
+wear({});
+
+$('dress').onclick = () => {
+  if (document.body.classList.contains('flat')) toggleFlat();
+  document.body.classList.add('dressing');
+  $('join').querySelector('h1').textContent = 'Внешность';
+  $('joinHint').textContent = 'Остальные увидят изменения, когда нажмёте «Готово».';
+  $('joinBtn').textContent = 'Готово';
+  $('joinBtn').disabled = false;
+  wear({});
+};
+function endDressing(save) {
+  if (!document.body.classList.contains('dressing')) return;
+  document.body.classList.remove('dressing');
+  hall.endFit();
+  if (save) {
+    profile = { ...profile, look, color: COLORS[look.color] };
+    saveProfile();
+    send({ t: 'dress', look, color: profile.color });
+  } else look = profile.look;
+  hall.dress(me.id, look);
+}
+
 if (!key) {
   $('joinHint').textContent = 'В этом адресе нет ключа зала. Попросите ведущего прислать ссылку целиком.';
 } else {
@@ -86,9 +170,11 @@ if (!key) {
 $('joinBtn').textContent = 'Войти в зал';
 $('join').onsubmit = (e) => {
   e.preventDefault();
-  profile = { name: $('name').value.trim(), color };
+  if (me) return endDressing(true);
+  profile = { name: $('name').value.trim(), look, color: COLORS[look.color] };
   if (!profile.name) return;
-  localStorage.setItem('cinema', JSON.stringify(profile));
+  saveProfile();
+  sound.start();
   $('joinBtn').disabled = true;
   connect();
 };
@@ -160,6 +246,8 @@ function handle(m) {
       me = { id: m.id, host: m.host };
       ice = m.ice;
       retry = 0;
+      if (again) endDressing(true);
+      else hall.endFit();
       users.clear();
       hall.clearUsers();
       hall.setMe(me.id);
@@ -176,6 +264,7 @@ function handle(m) {
         hasFfmpeg = !!m.ffmpeg;
         if (m.media && !local) renderMedia(m.media);
         send({ t: 'newcomers', can: $('newcomers').checked });
+        send({ t: 'noise', on: $('noise').checked });
         if (local) publishSource();
         openAllPeers();
       } else {
@@ -183,6 +272,8 @@ function handle(m) {
         if (rx?.ctl?.readyState === 'open') rx.ctl.send(JSON.stringify({ t: 'iam', id: me.id }));
         applySource(m.source);
       }
+      noise = !!m.noise;
+      renderNoise();
       renderViewers();
       renderRights();
       break;
@@ -199,6 +290,7 @@ function handle(m) {
       const u = users.get(m.id);
       users.delete(m.id);
       hall.removeUser(m.id);
+      sound.leave(m.id);
       if (u) logLine(null, `${u.name} вне зала`);
       // Если видео ещё идёт, не рвём его: у зрителя мог пропасть только чат.
       const p = peers.get(m.id);
@@ -231,7 +323,21 @@ function handle(m) {
       logLine(users.get(m.id), m.text);
       hall.say(m.id, m.text);
       break;
-    case 'react': floatEmoji(users.get(m.id), m.emoji); break;
+    case 'react':
+      floatEmoji(users.get(m.id), m.emoji);
+      if (MOVES[m.emoji]) hall.act(m.id, MOVES[m.emoji]);
+      break;
+    case 'dress':
+      if (!users.has(m.id)) break;
+      Object.assign(users.get(m.id), { look: m.look, color: m.color });
+      if (m.id !== me.id) hall.dress(m.id, m.look);
+      break;
+    case 'noise':
+      noise = m.on;
+      if (!me.host) logLine(null, noise ? 'Ведущий разрешил шуметь: хлопайте, свистите, кидайте попкорн' : 'Ведущий попросил тишины');
+      renderNoise();
+      break;
+    case 'fx': noisy(m); break;
     case 'source': applySource(m.source); break;
     case 'signal': (me.host ? hostSignal(m) : viewerSignal(m)).catch((e) => console.error('signal', e)); break;
     case 'ready': openPeer(m.from); break;
@@ -394,7 +500,8 @@ async function openScreen() {
   try {
     stream = await navigator.mediaDevices.getDisplayMedia({
       video: { frameRate: { ideal: 30, max: 60 }, width: { max: 1920 }, height: { max: 1080 } },
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      // restrictOwnAudio: хлопки и свист у каждого звучат свои, второй раз из трансляции они не нужны.
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, restrictOwnAudio: true },
       systemAudio: 'include',
       windowAudio: 'window',
       selfBrowserSurface: 'exclude',
@@ -782,6 +889,7 @@ $('seek').onchange = () => {
 };
 $('volume').oninput = () => {
   volume = $('volume').value / 100;
+  sound.setVolume(volume);
   if (me?.host) { if (gain && !local?.nudge) gain.gain.value = volume; } else if (video) video.volume = volume;
 };
 $('flat').onclick = toggleFlat;
@@ -819,6 +927,10 @@ for (const ev of ['pointermove', 'pointerdown', 'keydown']) addEventListener(ev,
 
 addEventListener('keydown', (e) => {
   if (!me || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (document.body.classList.contains('dressing')) {
+    if (e.key === 'Escape') endDressing(false);
+    return;
+  }
   const typing = e.target.matches('input:not([type=range]), select');
   if (e.key === 'Escape' && typing) return e.target.blur();
   if (typing) return;
@@ -827,6 +939,7 @@ addEventListener('keydown', (e) => {
     e.preventDefault();
     if (source?.kind === 'file') control('toggle', 0);
   } else if (e.code === 'KeyF') toggleFlat();
+  else if (/^Digit[1-4]$/.test(e.code)) makeNoise(NOISES[e.code.at(-1) - 1][0]);
   else if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && source?.kind === 'file') {
     e.preventDefault();
     control('skip', e.code === 'ArrowLeft' ? -10 : 10);
@@ -866,6 +979,82 @@ for (const emoji of ['😂', '😱', '🤨', '❤️', '👏', '🍿', '😴']) 
   b.onclick = () => { send({ t: 'react', emoji }); b.blur(); };
   $('reactions').append(b);
 }
+
+// Тихие смайлики персонаж ещё и показывает.
+const MOVES = { '😂': 'laugh', '😱': 'fear', '😴': 'sleep', '👏': 'clap', '🍿': 'bite' };
+
+// ---------- шумные реакции: только если разрешил ведущий ----------
+const NOISES = [['clap', '👏', 'Хлопать'], ['whistle', '😗', 'Свистеть'], ['hoot', '📣', 'Улюлюкать'], ['popcorn', '🍿', 'Кинуть попкорн в экран']];
+let noise = false;
+let hushed = localStorage.getItem('cinemaHush') === 'yes';
+const shown = new Map(); // когда последний раз всплывал смайлик этого человека
+const canNoise = () => !!me && (me.host || noise);
+function makeNoise(kind) { if (canNoise()) send({ t: 'fx', kind }); }
+
+NOISES.forEach(([kind, emoji, label], i) => {
+  const b = document.createElement('button');
+  b.textContent = emoji;
+  b.title = `${label} (${i + 1})`;
+  b.setAttribute('aria-label', label);
+  b.onclick = () => { makeNoise(kind); b.blur(); };
+  $('fx').append(b);
+});
+{
+  const b = document.createElement('button');
+  b.id = 'hush';
+  b.className = 'icon';
+  $('fx').append(b);
+  b.onclick = () => {
+    hushed = !hushed;
+    localStorage.setItem('cinemaHush', hushed ? 'yes' : 'no');
+    renderNoise();
+    b.blur();
+  };
+}
+
+function renderNoise() {
+  $('fx').hidden = !canNoise();
+  // Те же хлопки и попкорн среди тихих смайликов уже не нужны.
+  for (const b of $('reactions').children) b.hidden = canNoise() && ['👏', '🍿'].includes(b.textContent);
+  if (hushed) setIcon('hush', 'hush', 'Звук реакций у вас выключен');
+  else setIcon('hush', 'loud', 'Звук реакций у вас включён');
+  sound.setMuted(hushed);
+}
+
+function noisy({ id, kind, seed }) {
+  const user = users.get(id);
+  if (!user) return;
+  const flat = document.body.classList.contains('flat');
+  const clap = hall.act(id, kind, seed);
+  sound.play(kind, id, hall.whereIs(id), clap);
+  if (kind === 'popcorn' && flat) flyPopcorn();
+  // Кто долго хлопает, того показываем изредка, а не на каждый щелчок.
+  const mark = `${id}:${kind}`;
+  if ((kind === 'popcorn' && !flat) || performance.now() - (shown.get(mark) || -1e9) < 6000) return;
+  shown.set(mark, performance.now());
+  floatEmoji(user, NOISES.find((n) => n[0] === kind)[1]);
+}
+
+// В режиме «только экран» зала не видно, поэтому попкорн летит поверх картинки.
+function flyPopcorn() {
+  const [x, y] = [25 + Math.random() * 50, 20 + Math.random() * 40];
+  for (let i = 0; i < 9; i++) {
+    const d = document.createElement('div');
+    d.className = 'corn';
+    d.style.setProperty('--x', `${x + (Math.random() - 0.5) * 16}vw`);
+    d.style.setProperty('--y', `${y + (Math.random() - 0.5) * 16}vh`);
+    d.style.setProperty('--turn', `${Math.random() * 900 - 450}deg`);
+    d.style.animationDelay = `${330 + Math.random() * 160}ms`;
+    $('floaters').append(d);
+    setTimeout(() => d.remove(), 3200);
+  }
+}
+
+$('noise').checked = localStorage.getItem('cinemaNoise') === 'yes';
+$('noise').onchange = () => {
+  localStorage.setItem('cinemaNoise', $('noise').checked ? 'yes' : 'no');
+  send({ t: 'noise', on: $('noise').checked });
+};
 
 function floatEmoji(user, emoji) {
   const d = document.createElement('div');
