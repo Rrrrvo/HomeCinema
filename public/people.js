@@ -156,6 +156,9 @@ export function createPeople(models) {
     let lean = 0;
     let open = 0;
     let lids = 0;
+    let brows = 0;
+    let rise = 0;
+    let tilt = 0;
     const tmpQ = new THREE.Quaternion();
     const turn = new THREE.Quaternion();
 
@@ -193,6 +196,10 @@ export function createPeople(models) {
       let wantLids = 0;
       let nod = 0;
       let shake = 0;
+      let no = 0;
+      let wantBrows = 0;
+      let wantRise = 0;
+      let wantTilt = 0;
       if (clap && now > clap.until) clap = null;
       if (act && now > act.start + act.length) act = null;
       const k = act ? (now - act.start) / act.length : 0;
@@ -206,10 +213,23 @@ export function createPeople(models) {
       } else if (act?.kind === 'whistle') {
         right = { at: V(0.09, 1.2, -0.21), fingers: V(-0.75, 0.55, -0.1), palm: V(-0.2, 0.1, 1) };
         wantLean = 0.05;
-      } else if (act?.kind === 'hoot') {
-        right = left = { at: V(0.125, 1.22, -0.19), fingers: V(-0.1, 0.8, -0.75), palm: V(-1, 0.1, 0.35) };
-        wantOpen = 0.8 + 0.2 * Math.sin(t * 22);
-        wantLean = -0.06;
+      } else if (act?.kind === 'boo') { // одна ладонь рупором, другой отмахивается
+        const w = wave(k * 3);
+        right = { at: V(0.125, 1.22, -0.19), fingers: V(-0.1, 0.8, -0.75), palm: V(-1, 0.1, 0.35) };
+        left = { at: V(0.24, 1.14 - 0.14 * w, -0.27 - 0.05 * w), fingers: V(0.05, 0.9 - 1.3 * w, -0.8), palm: V(0, -0.6, -1 + 0.6 * w) };
+        speed = 13;
+        wantOpen = k > 0.08 && k < 0.88 ? 0.55 : 0;
+        wantLean = -0.1;
+        wantBrows = -0.011;
+        no = Math.sin(t * 7) * 0.09;
+      } else if (act?.kind === 'shrug') { // плечи вверх, ладони в стороны
+        right = left = { at: V(0.35, 0.98, -0.2), fingers: V(0.8, 0.12, -0.6), palm: V(-0.1, 1, 0.05) };
+        wantOpen = 0.16;
+        wantLean = 0.04;
+        wantBrows = 0.016;
+        wantRise = 0.028;
+        wantTilt = 0.2;
+        no = Math.sin(k * Math.PI * 4) * 0.07;
       } else if (act?.kind === 'popcorn') {
         const back = { at: V(0.27, 1.3, 0.1), fingers: V(0, 1, 0.35), palm: V(-0.2, 0.2, -1) };
         const out = { at: V(0.17, 1.3, -0.3), fingers: V(0, 0.45, -1), palm: V(0, -0.8, -0.6) };
@@ -247,11 +267,16 @@ export function createPeople(models) {
       reach(arms[1], left, ease);
       const slow = 1 - Math.exp(-dt * 9);
       lean += (wantLean - lean) * slow;
+      brows += (wantBrows - brows) * slow;
+      rise += (wantRise - rise) * slow;
+      tilt += (wantTilt - tilt) * slow;
       open += (wantOpen - open) * (1 - Math.exp(-dt * 18));
       const twist = clamp(yaw * 0.3, -0.45, 0.45);
       chest.rotation.set(lean + Math.sin(t * 1.5) * 0.008, twist, Math.sin(t * 0.37) * 0.012 + shake);
       const nodAll = clamp(pitch, -0.9, 0.8) - lean + nod + Math.sin(t * 0.8) * 0.012;
-      head.rotation.set(nodAll, yaw - twist + shake * 2, Math.sin(t * 0.43 + 1) * 0.025, 'YXZ');
+      head.rotation.set(nodAll, yaw - twist + shake * 2 + no, Math.sin(t * 0.43 + 1) * 0.025 + tilt, 'YXZ');
+      head.position.y = neck.y - chestAt.y - rise; // плечи поднимаются — голова в них прячется
+      named.brows.position.y = brows - neck.y;
 
       if (now > nextBlink) { nextBlink = now + 2200 + Math.random() * 4200; blink = now; }
       const b = clamp((now - blink) / 170, 0, 1);
@@ -268,7 +293,7 @@ export function createPeople(models) {
       }
     }
 
-    const LENGTH = { whistle: 1100, hoot: 1700, popcorn: 750, laugh: 2600, fear: 2400, sleep: 4500, bite: 2600 };
+    const LENGTH = { whistle: 1100, boo: 2000, shrug: 2400, popcorn: 750, laugh: 2600, fear: 2400, sleep: 4500, bite: 2600 };
     function play(kind, now = performance.now()) {
       if (kind === 'clap') {
         clap = clap && now < clap.until ? { ...clap, until: now + 2600 } : { start: now, until: now + 2600, rate: CLAP_RATE + (own % 1) * 0.7 };

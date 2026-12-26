@@ -972,7 +972,7 @@ function logLine(user, message) {
   setTimeout(() => li.classList.add('old'), 12000);
 }
 
-for (const emoji of ['😂', '😱', '🤨', '❤️', '👏', '🍿', '😴']) {
+for (const emoji of ['😂', '😱', '🤨', '🤷', '❤️', '👏', '🍿', '😴']) {
   const b = document.createElement('button');
   b.textContent = emoji;
   b.title = 'Отправить реакцию';
@@ -981,10 +981,10 @@ for (const emoji of ['😂', '😱', '🤨', '❤️', '👏', '🍿', '😴']) 
 }
 
 // Тихие смайлики персонаж ещё и показывает.
-const MOVES = { '😂': 'laugh', '😱': 'fear', '😴': 'sleep', '👏': 'clap', '🍿': 'bite' };
+const MOVES = { '😂': 'laugh', '😱': 'fear', '😴': 'sleep', '🤷': 'shrug', '👏': 'clap', '🍿': 'bite' };
 
 // ---------- шумные реакции: только если разрешил ведущий ----------
-const NOISES = [['clap', '👏', 'Хлопать'], ['whistle', '😗', 'Свистеть'], ['hoot', '📣', 'Улюлюкать'], ['popcorn', '🍿', 'Кинуть попкорн в экран']];
+const NOISES = [['clap', '👏', 'Хлопать'], ['whistle', '😗', 'Свистеть'], ['boo', '👎', 'Фууу'], ['popcorn', '🍿', 'Кинуть попкорн в экран']];
 let noise = false;
 let hushed = localStorage.getItem('cinemaHush') === 'yes';
 const shown = new Map(); // когда последний раз всплывал смайлик этого человека

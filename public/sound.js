@@ -1,12 +1,15 @@
-// Звуки реакций. Файлов нет: хлопки, свист и крики собираются из шума и колебаний прямо в браузере.
+// Звуки реакций. Файлов нет: хлопки, свист и «фууу» собираются из шума и колебаний прямо в браузере.
 import { clapBeat } from './people.js';
 
 export function createSound() {
   let ctx = null;
-  let bus, clapBuffers, crowd, crowdGain;
+  let bus, clapBuffers, clapCrowdBuffer, airBuffer, booBuffer;
   let level = 0.8;
   let muted = false;
   const claps = new Map(); // кто сейчас хлопает -> {start, until, rate, beat, place}
+  const booing = new Map(); // кто сейчас фукает -> до какого времени
+  const ovation = crowd(() => clapCrowdBuffer ??= crowdBuffer(), (n) => Math.min(1, 0.6 + n * 0.09));
+  const grumble = crowd(() => booBuffer, (n) => Math.min(1, 0.6 + n * 0.09));
 
   function start() { // вызывать по щелчку, иначе браузер не даст звук
     if (ctx) { ctx.resume(); return; }
@@ -22,10 +25,9 @@ export function createSound() {
     bus.connect(hall).connect(wet).connect(limit);
     limit.connect(ctx.destination);
     clapBuffers = Array.from({ length: 9 }, () => toBuffer([clapSamples()]));
-    crowdGain = ctx.createGain();
-    crowdGain.gain.value = 0;
-    crowdGain.connect(bus);
+    airBuffer = noise(2.6).buffer;
     apply();
+    booCrowd().catch((e) => console.error('гул', e));
   }
   const apply = () => { if (ctx) bus.gain.setTargetAtTime(muted ? 0 : level, ctx.currentTime, 0.03); };
 
@@ -93,6 +95,38 @@ export function createSound() {
     return toBuffer(sides);
   }
 
+  // Шумит один — слышно его одного. Двое и больше — подхватывает весь зал.
+  function crowd(buffer, loud) {
+    let src = null;
+    let gain;
+    let on = 0;
+    let quietAt = Infinity;
+    return {
+      get on() { return on; },
+      tick(count, now) {
+        const many = count > 1 ? count : 0;
+        if (many && !src) {
+          const b = buffer();
+          if (!b) return; // запись ещё готовится
+          gain = ctx.createGain();
+          gain.gain.value = 0;
+          src = ctx.createBufferSource();
+          src.buffer = b;
+          src.loop = true;
+          src.connect(gain).connect(bus);
+          src.start(0, Math.random() * b.duration);
+        }
+        if (src && on !== many) {
+          on = many;
+          gain.gain.cancelScheduledValues(ctx.currentTime);
+          gain.gain.setTargetAtTime(many && loud(many), ctx.currentTime, many ? 0.35 : 0.7);
+          quietAt = many ? Infinity : now + 4500;
+        }
+        if (src && now > quietAt) { src.stop(); gain.disconnect(); src = null; }
+      },
+    };
+  }
+
   function place({ pan, far }, gain) {
     const g = ctx.createGain();
     const p = ctx.createStereoPanner();
@@ -116,23 +150,9 @@ export function createSound() {
       s.connect(place(c.place, (0.5 + Math.random() * 0.15) * (claps.size > 1 ? 0.6 : 1)));
       s.start();
     }
-    // Хлопает один — слышны отдельные хлопки. Двое и больше — весь зал.
-    const many = claps.size > 1;
-    if (many && !crowd) {
-      crowd = ctx.createBufferSource();
-      crowd.buffer = crowdBuffer.ready ??= crowdBuffer();
-      crowd.loop = true;
-      crowd.connect(crowdGain);
-      crowd.start(0, Math.random() * 5);
-      crowd.on = null;
-    }
-    if (crowd && crowd.on !== (many ? claps.size : 0)) {
-      crowd.on = many ? claps.size : 0;
-      crowdGain.gain.cancelScheduledValues(ctx.currentTime);
-      crowdGain.gain.setTargetAtTime(many ? Math.min(1, 0.6 + claps.size * 0.09) : 0, ctx.currentTime, many ? 0.35 : 0.7);
-      crowd.quietAt = many ? Infinity : now + 4500;
-    }
-    if (crowd && now > crowd.quietAt) { crowd.stop(); crowd.disconnect(); crowd = null; }
+    for (const [id, until] of booing) if (now > until) booing.delete(id);
+    ovation.tick(claps.size, now);
+    grumble.tick(booing.size, now);
   }, 20);
 
   function noise(seconds) {
@@ -174,37 +194,88 @@ export function createSound() {
     for (const s of [osc, air]) { s.start(t); s.stop(t + 1); }
   }
 
-  // «У-лю-лю»: голос быстро скачет между двумя нотами, а рот — между «у» и «ю».
-  function hoot(where) {
-    const t = ctx.currentTime + 0.1;
-    const long = 1.45;
-    const out = place(where, 0.6);
-    const base = 270 + Math.random() * 110;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(1, t + 0.08);
-    g.gain.setValueAtTime(1, t + long - 0.3);
-    g.gain.linearRampToValueAtTime(0, t + long);
+  // «Фууу»: сначала воздух через губы, потом низкое тянущееся «у», которое сползает вниз.
+  // Работает и вживую, и при записи гула, поэтому получает свой AudioContext.
+  function fuu(c, out, t, { base, long, loud }) {
+    const g = c.createGain();
+    g.gain.value = loud;
     g.connect(out);
-    const mouths = [[380, 7, 1], [950, 9, 0.5], [2500, 10, 0.12]].map(([hz, q, v]) => {
-      const f = ctx.createBiquadFilter();
-      const m = ctx.createGain();
-      f.type = 'bandpass'; f.frequency.value = hz; f.Q.value = q; m.gain.value = v;
-      f.connect(m).connect(g);
+    const air = c.createBufferSource();
+    const lips = c.createBiquadFilter();
+    const puff = c.createGain();
+    air.buffer = airBuffer;
+    lips.type = 'bandpass'; lips.frequency.value = 3400; lips.Q.value = 0.5;
+    puff.gain.setValueAtTime(0, t);
+    puff.gain.linearRampToValueAtTime(0.5, t + 0.05);
+    puff.gain.setValueAtTime(0.5, t + 0.15);
+    puff.gain.linearRampToValueAtTime(0.02, t + 0.27);
+    puff.gain.linearRampToValueAtTime(0, t + long);
+    air.connect(lips).connect(puff).connect(g);
+    air.start(t, Math.random() * 0.4);
+    air.stop(t + long);
+
+    const v = t + 0.17;
+    const end = t + long;
+    const voice = c.createGain();
+    voice.gain.setValueAtTime(0, v);
+    voice.gain.linearRampToValueAtTime(1, v + 0.12);
+    voice.gain.setValueAtTime(1, end - 0.45);
+    voice.gain.linearRampToValueAtTime(0, end);
+    voice.connect(g);
+    const mouths = [[340, 3.5, 1.5], [720, 6, 0.6], [2300, 8, 0.07]].map(([hz, q, k]) => {
+      const f = c.createBiquadFilter();
+      const m = c.createGain();
+      f.type = 'bandpass'; f.frequency.value = hz * (0.94 + Math.random() * 0.12); f.Q.value = q; m.gain.value = k;
+      f.connect(m).connect(voice);
       return f;
     });
-    for (const detune of [0, 9]) {
-      const osc = ctx.createOscillator();
+    for (const detune of [-6, 7]) {
+      const osc = c.createOscillator();
       osc.type = 'sawtooth';
       osc.detune.value = detune;
-      for (let x = 0, high = false; x < long; x += 0.075, high = !high) {
-        osc.frequency.setTargetAtTime(base * (1 + 0.16 * Math.sin((x / long) * Math.PI)) * (high ? 1.26 : 1), t + x, 0.014);
-        if (!detune) mouths[1].frequency.setTargetAtTime(high ? 1500 : 800, t + x, 0.018);
+      osc.frequency.setValueAtTime(base * 0.92, v);
+      for (let x = 0.06; x < long - 0.17; x += 0.09) {
+        const fall = 1.1 - 0.3 * (x / long) ** 1.5;
+        osc.frequency.linearRampToValueAtTime(base * fall * (1 + (Math.random() - 0.5) * 0.025), v + x);
       }
       for (const m of mouths) osc.connect(m);
-      osc.start(t);
-      osc.stop(t + long);
+      osc.start(v);
+      osc.stop(end);
     }
+  }
+  const boo = (where) => fuu(ctx, place(where, booing.size > 1 ? 0.45 : 0.75), ctx.currentTime + 0.12, { base: 125 + Math.random() * 90, long: 1.8, loud: 1 });
+
+  // Недовольный гул: четыре десятка голосов тянут «фууу» вразнобой. Хвост записи ложится на её начало, шва нет.
+  async function booCrowd() {
+    const seconds = 6;
+    const tail = 2;
+    const rate = ctx.sampleRate;
+    const c = new OfflineAudioContext(2, (seconds + tail) * rate, rate);
+    for (let p = 0; p < 40; p++) {
+      const pan = c.createStereoPanner();
+      pan.pan.value = Math.random() * 1.6 - 0.8;
+      pan.connect(c.destination);
+      const base = p % 3 ? 95 + Math.random() * 65 : 180 + Math.random() * 80;
+      const loud = 0.3 + Math.random() ** 2 * 0.7;
+      let t = Math.random() * 1.2;
+      while (t < seconds) {
+        const long = 1.3 + Math.random() * 0.7;
+        fuu(c, pan, t, { base: base * (0.95 + Math.random() * 0.1), long, loud });
+        t += long + Math.random() * 0.35;
+      }
+    }
+    const raw = await c.startRendering();
+    const n = seconds * rate;
+    const sides = [0, 1].map((i) => {
+      const from = raw.getChannelData(i);
+      const to = from.slice(0, n);
+      for (let k = n; k < from.length; k++) to[k - n] += from[k];
+      return to;
+    });
+    let top = 0;
+    for (const x of sides) for (const y of x) top = Math.max(top, Math.abs(y));
+    for (const x of sides) for (let i = 0; i < n; i++) x[i] /= top;
+    booBuffer = toBuffer(sides);
   }
 
   function popcorn(where) {
@@ -237,9 +308,12 @@ export function createSound() {
     play(kind, id, where, clap) {
       if (!ctx) return;
       if (kind === 'clap') claps.set(id, { ...clap, beat: claps.get(id)?.start === clap.start ? claps.get(id).beat : 0, place: where });
-      else ({ whistle, hoot, popcorn })[kind]?.(where);
+      else {
+        if (kind === 'boo') booing.set(id, performance.now() + 2600);
+        ({ whistle, boo, popcorn })[kind]?.(where);
+      }
     },
-    leave: (id) => claps.delete(id),
-    state: () => ({ clapping: claps.size, crowd: !!crowd?.on, running: ctx?.state }),
+    leave: (id) => { claps.delete(id); booing.delete(id); },
+    state: () => ({ clapping: claps.size, ovation: !!ovation.on, booing: booing.size, grumble: !!grumble.on, running: ctx?.state }),
   };
 }

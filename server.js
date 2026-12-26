@@ -141,7 +141,7 @@ const cleanLook = (l) => Object.fromEntries(LOOK.filter((k) => Number.isInteger(
 const cleanColor = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c : '#e0a458');
 
 // Как часто один зритель может шуметь, мс.
-const NOISE = { clap: 700, whistle: 1200, hoot: 1600, popcorn: 600 };
+const NOISE = { clap: 700, whistle: 1200, boo: 1600, popcorn: 600 };
 const send = (u, msg) => { if (u?.ws.readyState === 1) u.ws.send(JSON.stringify(msg)); };
 const broadcast = (msg, exceptId) => { for (const u of users.values()) if (u.id !== exceptId) send(u, msg); };
 const getHost = () => [...users.values()].find((u) => u.host);
