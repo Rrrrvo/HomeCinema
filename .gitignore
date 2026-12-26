@@ -1,0 +1,8 @@
+node_modules/
+.tunnel_known_hosts
+config.json
+ffmpeg/
+.cache/
+cloudflared/
+dist/
+build/temp/

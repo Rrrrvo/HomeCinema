@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Домашний кинотеатр</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script>
+  // Зрителю 3D-библиотека приходит с быстрого CDN (с проверкой контрольной суммы),
+  // а не через медленную ссылку. Если CDN недоступен, берём копию у ведущего.
+  (() => {
+    const { version, files } = /*THREE*/null;
+    const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) || new URLSearchParams(location.search).has('local');
+    const base = local ? '/three/' : `https://cdn.jsdelivr.net/npm/three@${version}/`;
+    const map = document.createElement('script');
+    map.type = 'importmap';
+    map.textContent = JSON.stringify({
+      imports: { three: `${base}build/three.module.js`, 'three/addons/': `${base}examples/jsm/` },
+      integrity: Object.fromEntries(Object.entries(files).map(([f, hash]) => [base + f, hash])),
+    });
+    document.head.append(map);
+    for (const href of ['/app.js', '/hall.js', '/steady.js', ...Object.keys(files).map((f) => base + f)]) {
+      const link = document.createElement('link');
+      link.rel = 'modulepreload';
+      link.href = href;
+      const hash = files[href.slice(base.length)];
+      if (href.startsWith(base) && hash) link.integrity = hash;
+      document.head.append(link);
+    }
+    window.cinemaLoadFailed = () => {
+      if (!local) location.replace(`/?local=1${location.hash}`);
+      else document.getElementById('joinBtn').textContent = 'Не загрузилось, обновите страницу';
+    };
+  })();
+</script>
+</head>
+<body class="lobby">
+  <div id="stage"></div>
+  <canvas id="hall"></canvas>
+  <div id="floaters" aria-hidden="true"></div>
+  <p id="subText"></p>
+
+  <form id="join">
+    <h1>Домашний кинотеатр</h1>
+    <p id="joinHint">Как вас подписать в зале?</p>
+    <label>Имя <input id="name" maxlength="24" autocomplete="off" required></label>
+    <fieldset>
+      <legend>Цвет кофты</legend>
+      <div id="colors"></div>
+    </fieldset>
+    <button class="primary" id="joinBtn" disabled>Загружаю зал…</button>
+  </form>
+
+  <aside id="hostPanel" class="ui panel" hidden>
+    <section>
+      <h2>Что показываем</h2>
+      <div class="row">
+        <button id="pickFile">Файл с компьютера</button>
+        <button id="pickScreen">Мой экран</button>
+      </div>
+      <input id="file" type="file" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v" hidden>
+      <p id="sourceInfo" class="muted">Экран пока пуст.</p>
+      <div id="media" hidden>
+        <label id="trackWrap">Озвучка <select id="track"></select></label>
+        <progress id="mediaProgress" max="100" value="0" hidden></progress>
+        <div class="row">
+          <button id="mediaGo" class="primary">Показать</button>
+          <button id="mediaCancel">Отмена</button>
+        </div>
+      </div>
+      <button id="stopSource" class="quiet" hidden>Убрать с экрана</button>
+      <label class="inline">Качество для зрителей
+        <select id="quality" aria-describedby="qualityHint">
+          <option value="4">до 4 Мбит/с</option>
+          <option value="8" selected>до 8 Мбит/с</option>
+          <option value="15">до 15 Мбит/с</option>
+        </select>
+      </label>
+      <p id="qualityHint" class="muted small">Чем больше, тем чётче картинка у зрителей, но тем быстрее нужен ваш интернет. Если он не справляется, кинотеатр сам снизит качество.</p>
+    </section>
+    <section>
+      <h2>Позвать зрителей</h2>
+      <p id="tunnelInfo" class="muted">Создайте ссылку и отправьте её зрителям. Она работает, пока запущен кинотеатр.</p>
+      <div class="row linkrow" id="linkRow" hidden>
+        <input id="link" readonly aria-label="Ссылка для зрителей">
+        <button id="copyLink">Копировать</button>
+      </div>
+      <button id="tunnelBtn">Создать ссылку</button>
+      <button id="tunnelOther" class="quiet" hidden>Зрителя не пускает? Другой адрес</button>
+      <div id="directWrap" hidden>
+        <p class="muted" id="directInfo"></p>
+        <div class="row linkrow">
+          <input id="direct" readonly aria-label="Прямая ссылка через открытый порт">
+          <button id="copyDirect">Копировать</button>
+        </div>
+      </div>
+    </section>
+    <section>
+      <h2>Зрители</h2>
+      <ul id="viewers"></ul>
+      <p id="noViewers" class="muted">Пока никого</p>
+      <label class="check"><input id="newcomers" type="checkbox" checked> Новым зрителям сразу разрешать паузу</label>
+    </section>
+  </aside>
+
+  <section id="chat" class="ui">
+    <ol id="log" aria-live="polite"></ol>
+    <form id="chatForm"><input id="chatInput" maxlength="400" placeholder="Написать в чат (Enter)" autocomplete="off"></form>
+  </section>
+
+  <div id="notice" role="status" hidden></div>
+  <button id="unblock" class="primary" hidden>Включить видео</button>
+
+  <footer id="bar" class="ui">
+    <div id="transport" hidden>
+      <button id="back" class="icon"></button>
+      <button id="toggle" class="icon"></button>
+      <button id="fwd" class="icon"></button>
+      <span id="time">0:00</span>
+      <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Перемотка">
+      <span id="duration">0:00</span>
+    </div>
+    <div id="tools">
+      <span id="reactions"></span>
+      <label class="inline" id="subsWrap" title="Субтитры" hidden><span data-icon="subs"></span><select id="subs" aria-label="Субтитры"></select></label>
+      <label class="inline" id="volumeWrap" title="Громкость"><span data-icon="volume"></span><input id="volume" aria-label="Громкость" type="range" min="0" max="100" value="80"></label>
+      <button id="flat" class="icon"></button>
+      <button id="full" class="icon"></button>
+      <button id="hostToggle" class="icon" hidden></button>
+    </div>
+  </footer>
+  <script type="module" src="/app.js" onerror="cinemaLoadFailed()"></script>
+</body>
+</html>
